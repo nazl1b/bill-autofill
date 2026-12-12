@@ -1,0 +1,16 @@
+# Web server and API
+fastapi==0.167.0
+uvicorn[standard]==0.56.0
+python-multipart==0.0.34
+
+# LLM provider SDKs
+google-genai==3.9.0
+
+# Image preprocessing (rotation from EXIF, downscaling phone photos)
+pillow==13.0.0
+
+# Loads API keys from a local .env file (never from code)
+python-dotenv==1.2.4
+
+# Tests
+pytest==9.2.0

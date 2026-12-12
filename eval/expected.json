@@ -1,0 +1,73 @@
+{
+  "_about": "Correct answers for the 3 sample bills, written by hand. 'printed' is exactly what the bill shows (to check against the PDFs). 'form' is what the final form must contain after normalization.",
+  "_rules": [
+    "Address, postal code and city come from the SUPPLY point, not the mailing address.",
+    "City: exactly as printed in the supply address, no interpretation (abbreviations and grammatical case kept). Comparison ignores case, accents, extra spaces and dots.",
+    "If no address is labelled as the supply point, the supply fields stay empty (never taken from the mailing address).",
+    "In 'printed', ' / ' marks a line break on the bill.",
+    "Postal code in the form: 5 digits, no space.",
+    "Supply number in the form: one format 'D DDDDDDDD-DD D' (12 digits) or 'D DDDDDDDD-DD' (11 digits, no check digit printed)."
+  ],
+  "cases": {
+    "logariasmos_1.pdf": {
+      "provider": "ΔΕΗ",
+      "is_electricity_bill": true,
+      "printed": {
+        "full_name": "ΠΑΠΑΔΑΚΗΣ ΝΙΚΟΛΑΟΣ",
+        "mailing": "ΛΕΥΚΑΔΟΣ 27 / 113 62 ΑΘΗΝΑ",
+        "supply_label": "Διεύθυνση ακινήτου",
+        "supply": "ΛΕΥΚΑΔΟΣ 27 / 113 62 ΑΘΗΝΑ",
+        "supply_number_label": "Αριθμός παροχής",
+        "supply_number": "1 00527419-03 6"
+      },
+      "form": {
+        "full_name": "ΠΑΠΑΔΑΚΗΣ ΝΙΚΟΛΑΟΣ",
+        "address": "ΛΕΥΚΑΔΟΣ 27",
+        "postal_code": "11362",
+        "city": "ΑΘΗΝΑ",
+        "supply_number": "1 00527419-03 6"
+      },
+      "_where": "Page 1: recipient block top right; 'Διεύθυνση ακινήτου' and 'Αριθμός παροχής' in the left column. Supply number also printed vertically on page 2."
+    },
+    "logariasmos_2.pdf": {
+      "provider": "nrg",
+      "is_electricity_bill": true,
+      "printed": {
+        "full_name": "ΚΑΡΑΓΙΑΝΝΗ ΜΑΡΙΑ",
+        "mailing": "ΣΜΥΡΝΗΣ 14 / 13561 ΑΓ.ΑΝΑΡΓΥΡΟΙ",
+        "supply_label": "Δ/νση Μετρητή",
+        "supply": "ΣΜΥΡΝΗΣ 22 / 13561 ΑΓ.ΑΝΑΡΓΥΡΟΙ",
+        "supply_number_label": "Αρ. Παροχής",
+        "supply_number": "1-07214837-09"
+      },
+      "form": {
+        "full_name": "ΚΑΡΑΓΙΑΝΝΗ ΜΑΡΙΑ",
+        "address": "ΣΜΥΡΝΗΣ 22",
+        "postal_code": "13561",
+        "city": "ΑΓ.ΑΝΑΡΓΥΡΟΙ",
+        "supply_number": "1 07214837-09"
+      },
+      "_where": "Page 1: recipient block top right (ΣΜΥΡΝΗΣ 14); 'Αρ. Παροχής' and 'Δ/νση Μετρητή' (ΣΜΥΡΝΗΣ 22) in the left box. Trap: the two addresses differ. Distractors: meter number 40217683 (page 2), ΑΦΜ 074519362."
+    },
+    "logariasmos_3.pdf": {
+      "provider": "Protergia",
+      "is_electricity_bill": true,
+      "printed": {
+        "full_name": "ΓΕΩΡΓΙΑΔΗΣ ΑΝΔΡΕΑΣ-ΚΩΝΣΤΑΝΤΙΝΟΣ",
+        "mailing": "ΜΑΚΕΔΟΝΙΑΣ 41 / 55134 ΚΑΛΑΜΑΡΙΑ",
+        "supply_label": "Διεύθυνση Παροχής",
+        "supply": "ΜΑΚΕΔΟΝΙΑΣ 41 55134 ΘΕΣΣΑΛΟΝΙΚΗΣ",
+        "supply_number_label": "Αριθμός Παροχής",
+        "supply_number": "221849307-02 5"
+      },
+      "form": {
+        "full_name": "ΓΕΩΡΓΙΑΔΗΣ ΑΝΔΡΕΑΣ-ΚΩΝΣΤΑΝΤΙΝΟΣ",
+        "address": "ΜΑΚΕΔΟΝΙΑΣ 41",
+        "postal_code": "55134",
+        "city": "ΘΕΣΣΑΛΟΝΙΚΗΣ",
+        "supply_number": "2 21849307-02 5"
+      },
+      "_where": "Page 1: 'ΤΑΥΤΟΤΗΤΑ ΠΑΡΟΧΗΣ' table top left; recipient block on the right (ΚΑΛΑΜΑΡΙΑ). Trap: supply city ΘΕΣΣΑΛΟΝΙΚΗΣ (likely the prefecture) vs mailing ΚΑΛΑΜΑΡΙΑ; page 2 says ΔΗΜΟΣ ΚΑΛΑΜΑΡΙΑΣ and ΤΚ 55134 is Kalamaria. PLAN decision: copy the supply address as printed, no interpretation. Supply number confirmed by the barcode on page 2 starting 221849307025."
+    }
+  }
+}
