@@ -3,6 +3,7 @@
 import io
 import json
 
+import httpx2  # the HTTP library google-genai uses: its timeouts are what we get
 import pytest
 from fastapi.testclient import TestClient
 from google.genai import errors as genai_errors
@@ -142,6 +143,32 @@ def test_answer_cut_at_the_token_limit_is_an_error_not_a_half_form(client, monke
     assert response.status_code == 502
     assert sent_configs[0].max_output_tokens == llm.MAX_OUTPUT_TOKENS
     assert f"max_output_tokens={llm.MAX_OUTPUT_TOKENS}" in caplog.text
+
+
+def test_timeout_gives_a_clear_message_and_is_not_retried(client, monkeypatch):
+    """The real call_gemini with a fake Gemini that times out like the real one.
+
+    A timeout has already cost TIMEOUT_SECONDS, so a second Gemini try would
+    double the wait. Decided on purpose: no retry (Sunday: maybe fall back to Claude).
+    """
+    calls = []
+
+    class FakeModels:
+        async def generate_content(self, **_):
+            calls.append(1)
+            raise httpx2.ReadTimeout("The read operation timed out")
+
+    class FakeClient:
+        class aio:
+            models = FakeModels()
+
+    monkeypatch.setattr(llm, "call_gemini", REAL_CALL_GEMINI)
+    monkeypatch.setattr(llm, "_gemini_client", lambda: FakeClient())
+
+    response = client.post("/api/extract", files=upload(("bill.pdf", FAKE_PDF)))
+    assert response.status_code == 502
+    assert response.json()["detail"] == main.PROVIDER_FAILED_MESSAGE
+    assert len(calls) == 1
 
 
 def test_submit_with_html_characters_is_refused(client):
