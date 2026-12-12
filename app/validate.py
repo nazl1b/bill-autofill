@@ -10,7 +10,7 @@ import unicodedata
 
 from pydantic import BaseModel
 
-from app.schema import BillExtraction
+from app.schema import BillExtraction, BillForm
 
 # Latin capitals that look identical to Greek capitals. A model reading a
 # Greek word sometimes outputs one of these; the word then looks right but
@@ -49,7 +49,19 @@ class FormDraft(BaseModel):
 
 class FormSuggestion(BaseModel):
     form: FormDraft
+    # The first 11 digits, no spaces, as ΔΕΔΔΗΕ asks for them. API only, not shown
+    # on the page. Empty when the supply number has a structure warning.
+    supply_number_deddie: str | None
     warnings: list[FieldWarning]
+
+
+class SubmissionCheck(BaseModel):
+    """The submitted form after normalization and checks."""
+
+    form: FormDraft
+    supply_number_deddie: str | None
+    errors: list[FieldWarning]  # block the submission
+    notes: list[FieldWarning]  # accepted, but recorded
 
 
 # ---------------------------------------------------------------------------
@@ -133,6 +145,18 @@ def normalize_supply_number(raw: str | None) -> tuple[str | None, str | None]:
     if len(digits) == 12:
         formatted += f" {digits[11]}"
     return formatted, None
+
+
+def supply_number_for_deddie(formatted: str | None, warning: str | None) -> str | None:
+    """The first 11 digits without spaces ("10052741903"), as ΔΕΔΔΗΕ asks for them.
+
+    None when the number is missing or has a structure warning: a system that
+    takes this value automatically must not receive a clean-looking identifier
+    from a doubtful reading.
+    """
+    if not formatted or warning:
+        return None
+    return re.sub(r"[^0-9]", "", formatted)[:11]
 
 
 def check_address_split(
@@ -226,4 +250,57 @@ def build_form(extraction: BillExtraction) -> FormSuggestion:
         if not value and name not in explained:
             warn(name, "Δεν βρέθηκε στον λογαριασμό. Συμπλήρωσέ το.")
 
-    return FormSuggestion(form=form, warnings=warnings)
+    return FormSuggestion(
+        form=form,
+        supply_number_deddie=supply_number_for_deddie(supply_number, supply_number_warning),
+        warnings=warnings,
+    )
+
+
+# ---------------------------------------------------------------------------
+# The form the user submits
+# ---------------------------------------------------------------------------
+
+
+def check_submitted_form(submitted: BillForm) -> SubmissionCheck:
+    """Normalize the submitted form and check it.
+
+    Only certain errors block the submission: an empty field, or a postal code
+    that is not 5 digits. A supply number outside the expected structure is
+    accepted (the structure is an assumption) but recorded as unverified, and
+    gets no ΔΕΔΔΗΕ number.
+    """
+    errors: list[FieldWarning] = []
+    notes: list[FieldWarning] = []
+
+    values = {
+        name: fix_greek_lookalikes(value.strip())
+        for name, value in submitted.model_dump().items()
+    }
+    for name, value in values.items():
+        if not value:
+            errors.append(FieldWarning(field=name, message="Το πεδίο είναι υποχρεωτικό."))
+
+    postal_code, postal_code_warning = normalize_postal_code(values["postal_code"])
+    if postal_code_warning:
+        errors.append(FieldWarning(field="postal_code", message=postal_code_warning))
+
+    supply_number, supply_number_warning = normalize_supply_number(values["supply_number"])
+    if supply_number_warning:
+        notes.append(
+            FieldWarning(field="supply_number", message="Μη επιβεβαιωμένος: " + supply_number_warning)
+        )
+
+    form = FormDraft(
+        full_name=values["full_name"] or None,
+        address=values["address"] or None,
+        postal_code=postal_code,
+        city=values["city"] or None,
+        supply_number=supply_number,
+    )
+    return SubmissionCheck(
+        form=form,
+        supply_number_deddie=supply_number_for_deddie(supply_number, supply_number_warning),
+        errors=errors,
+        notes=notes,
+    )

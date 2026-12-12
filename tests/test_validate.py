@@ -9,10 +9,11 @@ from pathlib import Path
 
 import pytest
 
-from app.schema import BillExtraction
+from app.schema import BillExtraction, BillForm
 from app.validate import (
     build_form,
     check_address_split,
+    check_submitted_form,
     comparable,
     fix_greek_lookalikes,
     normalize_postal_code,
@@ -159,6 +160,58 @@ def test_protergia_city_differs_from_mailing_but_gives_no_warning():
     suggestion = build_form(PROTERGIA)
     assert suggestion.form.city == "ΘΕΣΣΑΛΟΝΙΚΗΣ"
     assert suggestion.warnings == []
+
+
+# --- Supply number for ΔΕΔΔΗΕ (first 11 digits, API only) -------------------
+
+
+@pytest.mark.parametrize(
+    "extraction, expected",
+    [(DEI, "10052741903"), (NRG, "10721483709"), (PROTERGIA, "22184930702")],
+)
+def test_deddie_number_is_the_first_11_digits(extraction, expected):
+    assert build_form(extraction).supply_number_deddie == expected
+
+
+def test_doubtful_supply_number_gets_no_deddie_number():
+    doubtful = DEI.model_copy(update={"supply_number": "1 0052741-03 6"})
+    suggestion = build_form(doubtful)
+    assert suggestion.supply_number_deddie is None
+    assert "supply_number" in warned_fields(suggestion)
+
+
+# --- The submitted form -----------------------------------------------------
+
+
+def submitted(**changes):
+    values = {
+        "full_name": "ΚΑΡΑΓΙΑΝΝΗ ΜΑΡΙΑ", "address": "ΣΜΥΡΝΗΣ 22", "postal_code": "135 61",
+        "city": "ΑΓ.ΑΝΑΡΓΥΡΟΙ", "supply_number": "1-07214837-09",
+    }
+    return BillForm(**(values | changes))
+
+
+def test_submitted_form_is_normalized():
+    check = check_submitted_form(submitted())
+    assert check.errors == [] and check.notes == []
+    assert check.form.postal_code == "13561"
+    assert check.form.supply_number == "1 07214837-09"
+    assert check.supply_number_deddie == "10721483709"
+
+
+def test_submitted_invalid_postal_code_blocks():
+    assert [e.field for e in check_submitted_form(submitted(postal_code="1356")).errors] == ["postal_code"]
+
+
+def test_submitted_blank_field_blocks():
+    assert [e.field for e in check_submitted_form(submitted(city="   ")).errors] == ["city"]
+
+
+def test_submitted_unusual_supply_number_is_accepted_as_unverified():
+    check = check_submitted_form(submitted(supply_number="1234567890"))
+    assert check.errors == []
+    assert [n.field for n in check.notes] == ["supply_number"]
+    assert check.supply_number_deddie is None
 
 
 # --- Edge cases -------------------------------------------------------------

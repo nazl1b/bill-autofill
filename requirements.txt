@@ -12,5 +12,6 @@ pillow==13.0.0
 # Loads API keys from a local .env file (never from code)
 python-dotenv==1.2.4
 
-# Tests
+# Tests (httpx is needed by FastAPI's TestClient)
 pytest==9.2.0
+httpx==0.29.0

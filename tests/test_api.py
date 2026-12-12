@@ -1,0 +1,160 @@
+"""Tests for app/files.py and app/main.py. No API calls: Gemini is replaced by a fake."""
+
+import io
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+from google.genai import errors as genai_errors
+from PIL import Image
+
+from app import files, llm, main
+from test_validate import NRG  # the real Gemini answer for the nrg sample bill
+
+FAKE_PDF = b"%PDF-1.4 fake bill"
+
+
+def fake_result(fields=NRG):
+    return llm.ExtractionResult(
+        fields=fields, provider="gemini", model="fake-model", latency_seconds=0.5,
+        input_tokens=2021, output_tokens=200, total_tokens_reported=2221,
+    )
+
+
+@pytest.fixture
+def client(monkeypatch, tmp_path):
+    """A test client whose Gemini returns the nrg answer and whose submissions go to a temp file."""
+
+    async def fake_call_gemini(bill_files, **_):
+        return fake_result()
+
+    monkeypatch.setattr(llm, "call_gemini", fake_call_gemini)
+    monkeypatch.setattr(main, "SUBMISSIONS_FILE", tmp_path / "submissions.jsonl")
+    return TestClient(main.app)
+
+
+def upload(*items):
+    """items: (filename, bytes) pairs -> one 'files' form field per file."""
+    return [("files", (name, data, "application/octet-stream")) for name, data in items]
+
+
+def photo_bytes(size, orientation=None, mode="RGB"):
+    image = Image.new(mode, size, "white")
+    output = io.BytesIO()
+    if orientation:
+        exif = Image.Exif()
+        exif[0x0112] = orientation  # EXIF "Orientation"
+        image.save(output, "JPEG", exif=exif.tobytes())
+    else:
+        image.save(output, "PNG")
+    return output.getvalue()
+
+
+# --- Uploads ----------------------------------------------------------------
+
+
+def test_extract_returns_form_warnings_deddie_number_and_metrics(client):
+    response = client.post("/api/extract", files=upload(("bill.pdf", FAKE_PDF)))
+    assert response.status_code == 200
+    body = response.json()
+    assert body["form"]["address"] == "ΣΜΥΡΝΗΣ 22"
+    assert body["form"]["supply_number"] == "1 07214837-09"
+    assert body["supply_number_deddie"] == "10721483709"
+    assert [w["field"] for w in body["warnings"]] == ["address"]
+    assert body["extraction"]["mailing_address"] == "ΣΜΥΡΝΗΣ 14"
+    assert body["metrics"]["model"] == "fake-model"
+
+
+def test_file_type_comes_from_content_not_name(client):
+    response = client.post("/api/extract", files=upload(("bill.pdf", b"MZ not really a pdf")))
+    assert response.status_code == 400
+    assert "PDF, JPG ή PNG" in response.json()["detail"]
+
+
+def test_too_big_file_is_rejected(client):
+    too_big = FAKE_PDF + b"0" * files.MAX_FILE_BYTES
+    response = client.post("/api/extract", files=upload(("big.pdf", too_big)))
+    assert response.status_code == 400
+    assert "MB" in response.json()["detail"]
+
+
+def test_too_many_files_are_rejected(client):
+    response = client.post(
+        "/api/extract", files=upload(*[(f"p{i}.pdf", FAKE_PDF) for i in range(files.MAX_FILES + 1)])
+    )
+    assert response.status_code == 400
+    assert f"Έως {files.MAX_FILES} αρχεία" in response.json()["detail"]
+
+
+def test_photo_is_turned_upright_shrunk_and_stripped_of_exif():
+    # A 4000x3000 phone photo whose EXIF says "rotate 90°".
+    prepared = files.prepare_image(photo_bytes((4000, 3000), orientation=6), "photo.jpg")
+    result = Image.open(io.BytesIO(prepared.data))
+    assert prepared.mime_type == "image/jpeg"
+    assert result.size == (1800, 2400)  # upright (portrait), long side 2400
+    assert len(result.getexif()) == 0  # no metadata (e.g. GPS) left
+
+
+def test_transparent_png_becomes_white_not_black():
+    prepared = files.prepare_image(photo_bytes((100, 100), mode="RGBA"), "scan.png")
+    corner = Image.open(io.BytesIO(prepared.data)).getpixel((0, 0))
+    assert min(corner) > 200  # white-ish (JPEG is lossy)
+
+
+# --- Provider failure -------------------------------------------------------
+
+
+def test_provider_failure_gives_a_clear_message(client, monkeypatch):
+    async def failing_call_gemini(bill_files, **_):
+        raise genai_errors.APIError(503, {"error": {"code": 503, "message": "high demand", "status": "UNAVAILABLE"}})
+
+    monkeypatch.setattr(llm, "call_gemini", failing_call_gemini)
+    response = client.post("/api/extract", files=upload(("bill.pdf", FAKE_PDF)))
+    assert response.status_code == 502
+    assert "δεν απάντησε" in response.json()["detail"]
+
+
+# --- Submit -----------------------------------------------------------------
+
+SUGGESTED = {
+    "full_name": "ΚΑΡΑΓΙΑΝΝΗ ΜΑΡΙΑ", "address": "ΣΜΥΡΝΗΣ 22", "postal_code": "13561",
+    "city": "ΑΓ.ΑΝΑΡΓΥΡΟΙ", "supply_number": "1 07214837-09",
+}
+
+
+def test_submit_stores_suggestion_final_and_corrected_fields(client):
+    final = SUGGESTED | {"city": "ΑΓΙΟΙ ΑΝΑΡΓΥΡΟΙ"}
+    response = client.post(
+        "/api/submit",
+        json={"form": final, "suggested": SUGGESTED, "extraction_id": "x1", "model": "fake-model"},
+    )
+    assert response.status_code == 200
+    assert response.json()["corrected_fields"] == ["city"]
+    assert response.json()["supply_number_deddie"] == "10721483709"
+
+    lines = main.SUBMISSIONS_FILE.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1
+    record = json.loads(lines[0])
+    assert record["suggested"]["city"] == "ΑΓ.ΑΝΑΡΓΥΡΟΙ"
+    assert record["final"]["city"] == "ΑΓΙΟΙ ΑΝΑΡΓΥΡΟΙ"
+    assert record["model"] == "fake-model"
+
+
+def test_format_only_changes_are_not_counted_as_corrections(client):
+    final = SUGGESTED | {"postal_code": "135 61", "city": "ΑΓ. ΑΝΑΡΓΥΡΟΙ"}
+    response = client.post("/api/submit", json={"form": final, "suggested": SUGGESTED})
+    assert response.json()["corrected_fields"] == []
+
+
+def test_submit_with_invalid_postal_code_is_refused(client):
+    response = client.post("/api/submit", json={"form": SUGGESTED | {"postal_code": "1356"}})
+    assert response.status_code == 422
+    assert response.json()["detail"]["errors"][0]["field"] == "postal_code"
+    assert not main.SUBMISSIONS_FILE.exists()
+
+
+def test_submit_with_unusual_supply_number_is_accepted_as_unverified(client):
+    response = client.post("/api/submit", json={"form": SUGGESTED | {"supply_number": "1234567890"}})
+    assert response.status_code == 200
+    assert response.json()["supply_number_deddie"] is None
+    assert [n["field"] for n in response.json()["notes"]] == ["supply_number"]
