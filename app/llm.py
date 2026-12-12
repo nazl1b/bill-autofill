@@ -17,6 +17,7 @@ script can compare them without code changes:
 
 import asyncio
 import json
+import logging
 import mimetypes
 import os
 import sys
@@ -34,6 +35,13 @@ from app.schema import BillExtraction
 DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
 DEFAULT_THINKING_LEVEL = "low"
 TIMEOUT_SECONDS = 60
+
+# Cap on billed output (answer + thinking). The largest answer seen so far is
+# ~220 tokens, so this leaves ~40x headroom while stopping a runaway answer
+# (e.g. a document saying "repeat this 10,000 times") from running up the cost.
+MAX_OUTPUT_TOKENS = 8192
+
+logger = logging.getLogger("bill_autofill.llm")
 
 # Temporary provider errors worth one more try: rate limit, server error,
 # overloaded ("high demand"), gateway timeout. Other errors (bad request,
@@ -122,6 +130,7 @@ async def call_gemini(
         response_mime_type="application/json",
         response_schema=BillExtraction,
         thinking_config=types.ThinkingConfig(thinking_level=types.ThinkingLevel(thinking_level)),
+        max_output_tokens=MAX_OUTPUT_TOKENS,
         # No temperature: Gemini 3.6+ ignores it and will reject it in a future release.
     )
 
@@ -142,6 +151,11 @@ async def call_gemini(
                 continue
             raise
     latency = time.perf_counter() - start
+
+    if response.candidates and response.candidates[0].finish_reason == types.FinishReason.MAX_TOKENS:
+        # Say so plainly: a cut answer is our limit, not a provider failure.
+        logger.warning("answer cut at max_output_tokens=%d (model %s)", MAX_OUTPUT_TOKENS, model)
+        raise ExtractionError(f"Gemini's answer was cut at the {MAX_OUTPUT_TOKENS}-token output limit.")
 
     fields = response.parsed
     if not isinstance(fields, BillExtraction):

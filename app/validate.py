@@ -18,6 +18,14 @@ from app.schema import BillExtraction, BillForm
 _LATIN_TO_GREEK = str.maketrans("ABEHIKMNOPTXYZ", "ΑΒΕΗΙΚΜΝΟΡΤΧΥΖ")
 _GREEK_LETTER = re.compile(r"[Ͱ-Ͽἀ-῿]")
 _LATIN_LETTER = re.compile(r"[A-Za-z]")
+_LETTER_RUN = re.compile(r"[^\W\d_]+")  # a run of letters: "ΑΘΗΝΑ-SHOP" has two
+
+# Characters that never appear in a Greek name or address. In the form they
+# give a warning; "<" and ">" (HTML) are refused when the form is submitted.
+_SUSPICIOUS_CHARACTERS = set("<>{}")
+_REFUSED_CHARACTERS = set("<>")
+# No real name or address comes close; this only stops junk or attacks.
+MAX_FIELD_LENGTH = 500
 
 # Supply number (αριθμός παροχής). ΔΕΔΔΗΕ asks for "the first 11 digits"
 # (apps.deddie.gr). The inner structure is an assumption from unofficial
@@ -70,20 +78,33 @@ class SubmissionCheck(BaseModel):
 
 
 def fix_greek_lookalikes(text: str | None) -> str | None:
-    """In words that mix Greek and Latin letters, turn the Latin lookalikes into Greek.
+    """In letter runs that mix Greek and Latin, turn the Latin lookalikes into Greek.
 
-    Words written only in Latin letters (e.g. "nrg") are left as they are.
+    Each run of letters is checked on its own, so "ΣMYΡNΗΣ" (Latin M, Y, N
+    inside a Greek word) is fixed, while "nrg" or the "SHOP" of "ΑΘΗΝΑ-SHOP"
+    are left as they are.
     """
     if text is None:
         return None
 
-    def fix_word(match: re.Match) -> str:
-        word = match.group(0)
-        if _GREEK_LETTER.search(word) and _LATIN_LETTER.search(word):
-            return word.translate(_LATIN_TO_GREEK)
-        return word
+    def fix_run(match: re.Match) -> str:
+        run = match.group(0)
+        if _GREEK_LETTER.search(run) and _LATIN_LETTER.search(run):
+            return run.translate(_LATIN_TO_GREEK)
+        return run
 
-    return re.sub(r"\S+", fix_word, text)
+    return _LETTER_RUN.sub(fix_run, text)
+
+
+def text_problem(value: str | None) -> str | None:
+    """A warning for text that cannot be a real name or address, or None."""
+    if not value:
+        return None
+    if len(value) > MAX_FIELD_LENGTH:
+        return f"Το κείμενο είναι υπερβολικά μεγάλο (πάνω από {MAX_FIELD_LENGTH} χαρακτήρες). Έλεγξέ το."
+    if _SUSPICIOUS_CHARACTERS & set(value):
+        return "Περιέχει χαρακτήρες που δεν υπάρχουν σε ονόματα ή διευθύνσεις (<, >, {, }). Έλεγξέ το."
+    return None
 
 
 def comparable(text: str | None) -> str:
@@ -233,6 +254,10 @@ def build_form(extraction: BillExtraction) -> FormSuggestion:
         warn("postal_code", postal_code_warning)
     if supply_number_warning:
         warn("supply_number", supply_number_warning)
+    for name, value in (("full_name", full_name), ("address", address), ("city", city)):
+        problem = text_problem(value)
+        if problem:
+            warn(name, problem)
 
     form = FormDraft(
         full_name=full_name,
@@ -265,8 +290,9 @@ def build_form(extraction: BillExtraction) -> FormSuggestion:
 def check_submitted_form(submitted: BillForm) -> SubmissionCheck:
     """Normalize the submitted form and check it.
 
-    Only certain errors block the submission: an empty field, or a postal code
-    that is not 5 digits. A supply number outside the expected structure is
+    Only certain errors block the submission: an empty field, a postal code
+    that is not 5 digits, the characters < or >, or text longer than
+    MAX_FIELD_LENGTH. A supply number outside the expected structure is
     accepted (the structure is an assumption) but recorded as unverified, and
     gets no ΔΕΔΔΗΕ number.
     """
@@ -280,6 +306,14 @@ def check_submitted_form(submitted: BillForm) -> SubmissionCheck:
     for name, value in values.items():
         if not value:
             errors.append(FieldWarning(field=name, message="Το πεδίο είναι υποχρεωτικό."))
+        elif len(value) > MAX_FIELD_LENGTH:
+            errors.append(
+                FieldWarning(field=name, message=f"Έως {MAX_FIELD_LENGTH} χαρακτήρες.")
+            )
+        elif _REFUSED_CHARACTERS & set(value):
+            errors.append(
+                FieldWarning(field=name, message="Οι χαρακτήρες < και > δεν επιτρέπονται.")
+            )
 
     postal_code, postal_code_warning = normalize_postal_code(values["postal_code"])
     if postal_code_warning:

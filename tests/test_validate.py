@@ -11,6 +11,7 @@ import pytest
 
 from app.schema import BillExtraction, BillForm
 from app.validate import (
+    MAX_FIELD_LENGTH,
     build_form,
     check_address_split,
     check_submitted_form,
@@ -110,7 +111,16 @@ def test_latin_lookalikes_inside_greek_words_become_greek():
     assert fix_greek_lookalikes("ΣMYΡNΗΣ 22") == "ΣΜΥΡΝΗΣ 22"
 
 
-@pytest.mark.parametrize("text", ["nrg", "ΑΓ.ΑΝΑΡΓΥΡΟΙ", "ΓΕΩΡΓΙΑΔΗΣ ΑΝΔΡΕΑΣ-ΚΩΝΣΤΑΝΤΙΝΟΣ"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "nrg",
+        "ΑΓ.ΑΝΑΡΓΥΡΟΙ",
+        "ΓΕΩΡΓΙΑΔΗΣ ΑΝΔΡΕΑΣ-ΚΩΝΣΤΑΝΤΙΝΟΣ",
+        "ΑΘΗΝΑ-SHOP",  # Greek and Latin words joined by a dash: each is checked on its own
+        "E.ON ΕΛΛΑΣ",  # a Latin brand name next to a Greek word
+    ],
+)
 def test_words_in_one_script_are_unchanged(text):
     assert fix_greek_lookalikes(text) == text
 
@@ -239,3 +249,88 @@ def test_not_an_electricity_bill_is_flagged():
 def test_missing_name_is_flagged():
     suggestion = build_form(DEI.model_copy(update={"full_name": None}))
     assert warned_fields(suggestion) == ["full_name"]
+
+
+# --- Real names and addresses with unusual characters ----------------------
+
+
+def bill_with(full_name="ΠΑΠΑΔΑΚΗΣ ΝΙΚΟΛΑΟΣ", street="ΛΕΥΚΑΔΟΣ 27", city="ΑΘΗΝΑ"):
+    """The ΔΕΗ answer with other values, kept consistent (line = street + TK + city)."""
+    return DEI.model_copy(
+        update={
+            "full_name": full_name,
+            "mailing_address": street, "mailing_city": city,
+            "supply_address_line": f"{street} 113 62 {city}",
+            "supply_address": street, "supply_city": city,
+        }
+    )
+
+
+LONG_BUSINESS_NAME = (
+    "ΑΝΩΝΥΜΗ ΕΤΑΙΡΕΙΑ ΕΜΠΟΡΙΑΣ ΚΑΙ ΔΙΑΝΟΜΗΣ ΤΡΟΦΙΜΩΝ, ΠΟΤΩΝ, ΕΙΔΩΝ ΚΑΘΑΡΙΣΜΟΥ "
+    "ΚΑΙ ΣΥΝΑΦΩΝ ΠΡΟΪΟΝΤΩΝ ΠΑΠΑΔΟΠΟΥΛΟΣ - ΓΕΩΡΓΙΟΥ ΚΑΙ ΣΙΑ, ΜΕ ΔΙΑΚΡΙΤΙΚΟ ΤΙΤΛΟ "
+    "«ΤΡΟΦΙΜΑ ΒΟΡΕΙΟΥ ΕΛΛΑΔΟΣ»"
+)
+
+
+@pytest.mark.parametrize(
+    "extraction",
+    [
+        bill_with(full_name="ΠΑΠΑΔΟΠΟΥΛΟΣ & ΣΙΑ Ο.Ε."),
+        bill_with(full_name="«ΕΛΑΙΑ» Α.Ε."),
+        bill_with(full_name=LONG_BUSINESS_NAME),
+        bill_with(full_name="ΑΘΗΝΑ-SHOP Ι.Κ.Ε."),
+        bill_with(street="ΚΗΦΙΣΙΑΣ 12/14 (ΕΙΣΟΔΟΣ Β)"),
+        bill_with(street="Γ' ΣΕΠΤΕΜΒΡΙΟΥ 12"),
+        bill_with(street="ΜΑΚΕΔΟΝΙΑΣ 41Α"),
+        bill_with(city="ΑΓ. ΙΩΑΝΝΗΣ ΡΕΝΤΗ"),
+    ],
+)
+def test_real_unusual_names_and_addresses_pass_without_warnings(extraction):
+    assert len(LONG_BUSINESS_NAME) > 150
+    suggestion = build_form(extraction)
+    assert suggestion.warnings == []
+    assert suggestion.form.full_name == extraction.full_name
+    assert suggestion.form.address == extraction.supply_address
+    assert suggestion.form.city == extraction.supply_city
+
+
+@pytest.mark.parametrize(
+    "field, value",
+    [
+        ("full_name", "<img src=x onerror=alert(1)>"),
+        ("city", "{ΑΘΗΝΑ}"),
+        ("address", "ΛΕΥΚΑΔΟΣ 27 <b>"),
+        ("full_name", "Α" * (MAX_FIELD_LENGTH + 1)),
+    ],
+)
+def test_text_that_cannot_be_a_name_or_address_is_flagged(field, value):
+    argument = {"full_name": "full_name", "address": "street", "city": "city"}[field]
+    suggestion = build_form(bill_with(**{argument: value}))
+    assert field in warned_fields(suggestion)
+    # The value is still shown as the model read it: the user decides.
+    assert getattr(suggestion.form, field) == value
+
+
+def test_submitted_html_characters_block():
+    check = check_submitted_form(submitted(full_name="<img src=x onerror=alert(1)>"))
+    assert [e.field for e in check.errors] == ["full_name"]
+
+
+def test_submitted_too_long_field_blocks():
+    check = check_submitted_form(submitted(address="Α" * (MAX_FIELD_LENGTH + 1)))
+    assert [e.field for e in check.errors] == ["address"]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"full_name": "ΠΑΠΑΔΟΠΟΥΛΟΣ & ΣΙΑ Ο.Ε."},
+        {"full_name": LONG_BUSINESS_NAME},
+        {"address": "ΚΗΦΙΣΙΑΣ 12/14 (ΕΙΣΟΔΟΣ Β)"},
+        {"address": "Γ' ΣΕΠΤΕΜΒΡΙΟΥ 12"},
+        {"city": "{ΑΘΗΝΑ}"},  # odd, but only a warning in the form: not refused at submit
+    ],
+)
+def test_submitted_real_unusual_values_are_accepted(changes):
+    assert check_submitted_form(submitted(**changes)).errors == []

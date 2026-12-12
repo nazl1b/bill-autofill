@@ -8,10 +8,13 @@ from fastapi.testclient import TestClient
 from google.genai import errors as genai_errors
 from PIL import Image
 
+from google.genai import types
+
 from app import files, llm, main
 from test_validate import NRG  # the real Gemini answer for the nrg sample bill
 
 FAKE_PDF = b"%PDF-1.4 fake bill"
+REAL_CALL_GEMINI = llm.call_gemini  # kept before the fixture replaces it
 
 
 def fake_result(fields=NRG):
@@ -112,6 +115,42 @@ def test_provider_failure_gives_a_clear_message(client, monkeypatch):
     response = client.post("/api/extract", files=upload(("bill.pdf", FAKE_PDF)))
     assert response.status_code == 502
     assert "δεν απάντησε" in response.json()["detail"]
+
+
+def test_answer_cut_at_the_token_limit_is_an_error_not_a_half_form(client, monkeypatch, caplog):
+    """The real call_gemini with a fake Gemini that stops at max_output_tokens."""
+    sent_configs = []
+
+    class FakeModels:
+        async def generate_content(self, *, model, contents, config):
+            sent_configs.append(config)
+            return types.GenerateContentResponse(
+                candidates=[types.Candidate(finish_reason=types.FinishReason.MAX_TOKENS)],
+                usage_metadata=types.GenerateContentResponseUsageMetadata(
+                    prompt_token_count=2021, candidates_token_count=llm.MAX_OUTPUT_TOKENS,
+                ),
+            )
+
+    class FakeClient:
+        class aio:
+            models = FakeModels()
+
+    monkeypatch.setattr(llm, "call_gemini", REAL_CALL_GEMINI)
+    monkeypatch.setattr(llm, "_gemini_client", lambda: FakeClient())
+
+    response = client.post("/api/extract", files=upload(("bill.pdf", FAKE_PDF)))
+    assert response.status_code == 502
+    assert sent_configs[0].max_output_tokens == llm.MAX_OUTPUT_TOKENS
+    assert f"max_output_tokens={llm.MAX_OUTPUT_TOKENS}" in caplog.text
+
+
+def test_submit_with_html_characters_is_refused(client):
+    response = client.post(
+        "/api/submit", json={"form": SUGGESTED | {"full_name": "<img src=x onerror=alert(1)>"}}
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"]["errors"][0]["field"] == "full_name"
+    assert not main.SUBMISSIONS_FILE.exists()
 
 
 # --- Submit -----------------------------------------------------------------
