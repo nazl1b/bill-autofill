@@ -68,6 +68,38 @@ def test_name_case_and_jpeg_ending_are_normalised(folders):
     assert photos.add_photos(source, cases)[0][0] == "logariasmos_1__phone_light.jpg"
 
 
+def phone_mpo():
+    """Like many phones: the photo plus a second picture inside the same file, with GPS."""
+    main = Image.new("RGB", (320, 240), "white")
+    ImageDraw.Draw(main).text((20, 100), "1-07214837-09", fill="black")
+    exif = Image.Exif()
+    exif[photos.ORIENTATION] = 6
+    exif[photos.GPS_IFD] = GPS
+    output = io.BytesIO()
+    main.save(output, "MPO", save_all=True, append_images=[Image.new("RGB", (160, 120), "grey")],
+              exif=exif.tobytes(), quality=90)
+    return output.getvalue()
+
+
+def test_mpo_keeps_only_the_main_picture_without_gps(folders):
+    source, cases = folders
+    original = phone_mpo()
+    with Image.open(io.BytesIO(original)) as image:
+        assert image.format == "MPO" and image.n_frames == 2  # the test file is what we think
+    (source / "logariasmos_2__phone_clean.jpg").write_bytes(original)
+
+    assert photos.add_photos(source, cases) == [("logariasmos_2__phone_clean.jpg", 6)]
+    with Image.open(cases / "logariasmos_2__phone_clean.jpg") as copy:
+        assert copy.format == "JPEG" and copy.size == (320, 240)
+        assert dict(copy.getexif()) == {photos.ORIENTATION: 6}
+
+
+def test_doubled_jpeg_ending_is_accepted(folders):
+    source, cases = folders
+    (source / "logariasmos_1__phone_clean.jpg.jpeg").write_bytes(phone_jpeg())
+    assert photos.add_photos(source, cases)[0][0] == "logariasmos_1__phone_clean.jpg"
+
+
 @pytest.mark.parametrize("name, message", [
     ("IMG_2041.jpg", "name it"),
     ("logariasmos_2__phone_crumpled.jpg", "name it"),  # not one of the 4 conditions

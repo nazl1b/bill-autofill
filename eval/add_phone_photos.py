@@ -4,17 +4,20 @@
     python -m eval.add_phone_photos "C:\\path\\to\\photos" --replace     # overwrite photos already added
 
 A phone photo carries more than the picture: GPS position, phone model, date and time.
-None of that belongs in the repository. The rotation (EXIF Orientation) stays: the
-"sideways" case tests that the app turns the picture upright from it.
+None of that belongs in the repository. The rotation (EXIF Orientation) stays: the app
+needs it to turn the picture upright.
 
 Names (case does not matter), 4 per bill, photos of the bill on the computer screen:
     logariasmos_N__phone_clean.jpg     straight, the whole page
     logariasmos_N__phone_angle.jpg     at ~30-40 degrees
     logariasmos_N__phone_light.jpg     reflection on the screen or a lamp
-    logariasmos_N__phone_sideways.jpg  phone held sideways
+    logariasmos_N__phone_sideways.jpg  phone held sideways (the page in a landscape frame)
 with N = 1, 2 or 3. JPEG only: on an iPhone, Settings > Camera > Formats > Most Compatible.
+A doubled ending (".jpg.jpeg", which Windows hides) is accepted.
 
-The picture is not compressed again: the copy keeps the original's JPEG tables.
+Many phones write MPO: a JPEG with extra pictures inside (depth, brightness map). Only
+the main picture is copied. It is saved with the original's own JPEG tables, so the
+quality stays as it was.
 After copying, the file is read back to check that no GPS and no other EXIF is left.
 """
 
@@ -25,12 +28,12 @@ import re
 import sys
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, JpegImagePlugin
 
 ROOT = Path(__file__).resolve().parent.parent
 CASES_DIR = ROOT / "eval" / "cases"
 
-NAME = re.compile(r"^(logariasmos_[123]__phone_(?:clean|angle|light|sideways))\.jpe?g$", re.IGNORECASE)
+NAME = re.compile(r"^(logariasmos_[123]__phone_(?:clean|angle|light|sideways))(?:\.jpe?g){1,2}$", re.IGNORECASE)
 ORIENTATION = 0x0112
 GPS_IFD = 0x8825
 ROTATION = {1: "όρθια", 3: "ανάποδα (180°)", 6: "στο πλάι (90°)", 8: "στο πλάι (270°)"}
@@ -60,7 +63,14 @@ def clean_copy(source: Path, target: Path) -> int | None:
         exif = Image.Exif()
         if orientation:
             exif[ORIENTATION] = orientation
-        options = {"quality": "keep", "subsampling": "keep", "exif": exif.tobytes()}
+        # The original's own tables ("quality=keep" works only for plain JPEG, not MPO).
+        # comment=b"": Pillow would otherwise copy a comment from the original.
+        options = {
+            "qtables": image.quantization,
+            "subsampling": JpegImagePlugin.get_sampling(image),
+            "exif": exif.tobytes(),
+            "comment": b"",
+        }
         if image.info.get("icc_profile"):  # colours, nothing personal
             options["icc_profile"] = image.info["icc_profile"]
         image.save(target, "JPEG", **options)
@@ -73,7 +83,8 @@ def check(path: Path, orientation: int | None) -> None:
     with Image.open(path) as image:
         exif = image.getexif()
         left = {tag for tag in exif if tag != ORIENTATION}
-        if exif.get_ifd(GPS_IFD) or left or "xmp" in image.info or exif.get(ORIENTATION) != orientation:
+        extra = image.format != "JPEG" or "xmp" in image.info or "comment" in image.info  # MPO: more pictures
+        if exif.get_ifd(GPS_IFD) or left or extra or exif.get(ORIENTATION) != orientation:
             path.unlink()
             raise PhotoError(f"{path.name}: the copy still had metadata; it was deleted. Nothing was added.")
 
