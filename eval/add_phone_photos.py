@@ -1,4 +1,4 @@
-"""Copy phone photos into eval/cases/, keeping only the rotation from their EXIF.
+"""Copy phone photos into eval/cases/, shrunk, keeping only the rotation from their EXIF.
 
     python -m eval.add_phone_photos "C:\\path\\to\\photos"
     python -m eval.add_phone_photos "C:\\path\\to\\photos" --replace     # overwrite photos already added
@@ -15,9 +15,14 @@ Names (case does not matter), 4 per bill, photos of the bill on the computer scr
 with N = 1, 2 or 3. JPEG only: on an iPhone, Settings > Camera > Formats > Most Compatible.
 A doubled ending (".jpg.jpeg", which Windows hides) is accepted.
 
+A photo whose long side is over 2400 pixels is shrunk to 2400, the size the app itself
+shrinks to before the model sees it (app/files.py), and saved at quality 90: the same
+pictures for the measurement, a third of the size in git. The pixels are not turned;
+the rotation tag stays, so the app still has to turn the picture.
+
 Many phones write MPO: a JPEG with extra pictures inside (depth, brightness map). Only
-the main picture is copied. It is saved with the original's own JPEG tables, so the
-quality stays as it was.
+the main picture is copied. A photo that needs no shrinking is saved with the original's
+own JPEG tables, so its quality stays as it was.
 After copying, the file is read back to check that no GPS and no other EXIF is left.
 """
 
@@ -31,9 +36,15 @@ from pathlib import Path
 from PIL import Image, JpegImagePlugin
 
 ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:  # so "python eval/add_phone_photos.py" works too
+    sys.path.insert(0, str(ROOT))
+
+from app.files import IMAGE_MAX_SIDE  # noqa: E402
+
 CASES_DIR = ROOT / "eval" / "cases"
 
 NAME = re.compile(r"^(logariasmos_[123]__phone_(?:clean|angle|light|sideways))(?:\.jpe?g){1,2}$", re.IGNORECASE)
+SHRUNK_QUALITY = 90
 ORIENTATION = 0x0112
 GPS_IFD = 0x8825
 ROTATION = {1: "όρθια", 3: "ανάποδα (180°)", 6: "στο πλάι (90°)", 8: "στο πλάι (270°)"}
@@ -63,16 +74,17 @@ def clean_copy(source: Path, target: Path) -> int | None:
         exif = Image.Exif()
         if orientation:
             exif[ORIENTATION] = orientation
-        # The original's own tables ("quality=keep" works only for plain JPEG, not MPO).
         # comment=b"": Pillow would otherwise copy a comment from the original.
-        options = {
-            "qtables": image.quantization,
-            "subsampling": JpegImagePlugin.get_sampling(image),
-            "exif": exif.tobytes(),
-            "comment": b"",
-        }
+        options = {"exif": exif.tobytes(), "comment": b""}
         if image.info.get("icc_profile"):  # colours, nothing personal
             options["icc_profile"] = image.info["icc_profile"]
+        if max(image.size) > IMAGE_MAX_SIDE:
+            image.thumbnail((IMAGE_MAX_SIDE, IMAGE_MAX_SIDE))  # keeps proportions, does not turn
+            options["quality"] = SHRUNK_QUALITY
+        else:
+            # The original's own tables ("quality=keep" works only for plain JPEG, not MPO).
+            options["qtables"] = image.quantization
+            options["subsampling"] = JpegImagePlugin.get_sampling(image)
         image.save(target, "JPEG", **options)
     check(target, orientation)
     return orientation

@@ -54,6 +54,21 @@ def test_the_picture_is_not_compressed_again(folders):
         assert max(high for _, high in difference.getextrema()) <= 8  # same JPEG tables: at most rounding
 
 
+def test_large_photo_is_shrunk_to_2400_and_the_rotation_tag_stays(folders):
+    source, cases = folders
+    exif = Image.Exif()
+    exif[photos.ORIENTATION] = 6
+    exif[photos.GPS_IFD] = GPS
+    Image.new("RGB", (4032, 3024), "white").save(
+        source / "logariasmos_2__phone_angle.jpg", "JPEG", exif=exif.tobytes()
+    )
+
+    photos.add_photos(source, cases)
+    with Image.open(cases / "logariasmos_2__phone_angle.jpg") as copy:
+        assert copy.size == (2400, 1800)  # still landscape: the pixels are not turned
+        assert dict(copy.getexif()) == {photos.ORIENTATION: 6}
+
+
 def test_photo_without_rotation_gets_no_exif_at_all(folders):
     source, cases = folders
     (source / "logariasmos_3__phone_angle.jpg").write_bytes(phone_jpeg(orientation=None))
