@@ -1,0 +1,639 @@
+<!DOCTYPE html>
+<html lang="el">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Συμπλήρωση από λογαριασμό ρεύματος</title>
+<style>
+  :root {
+    --text: #1d2330;
+    --muted: #5b6475;
+    --line: #d9dee7;
+    --bg: #f5f7fa;
+    --panel: #ffffff;
+    --accent: #1f5fbf;
+    --accent-dark: #174a96;
+    --warn-bg: #fff6e0;
+    --warn-line: #e0a400;
+    --warn-text: #6b4d00;
+    --error-bg: #fdecec;
+    --error-line: #c62828;
+    --error-text: #8e1c1c;
+    --ok-bg: #e9f6ec;
+    --ok-line: #2e7d32;
+    --ok-text: #1f5a24;
+    --radius: 8px;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+    color: var(--text);
+    background: var(--bg);
+    line-height: 1.45;
+  }
+  header { padding: 16px 24px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  header h1 { margin: 0; font-size: 1.2rem; }
+  header p { margin: 2px 0 0; color: var(--muted); font-size: 0.92rem; }
+  main {
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    gap: 20px;
+    padding: 20px 24px;
+    max-width: 1400px;
+    margin: 0 auto;
+  }
+  section.panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; }
+  h2 { margin: 0 0 12px; font-size: 1.05rem; }
+
+  /* Left: the bill */
+  #bill-panel { align-self: start; position: sticky; top: 12px; }
+  #dropzone {
+    border: 2px dashed var(--line);
+    border-radius: var(--radius);
+    padding: 18px;
+    text-align: center;
+    background: #fafbfd;
+  }
+  #dropzone.dragging { border-color: var(--accent); background: #eef4fd; }
+  #dropzone .or { color: var(--muted); font-size: 0.9rem; margin: 6px 0 0; }
+  .limits { color: var(--muted); font-size: 0.85rem; margin: 8px 0 0; }
+  #file-list { list-style: none; padding: 0; margin: 12px 0 0; }
+  #file-list li {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; margin-bottom: 6px; font-size: 0.92rem;
+  }
+  #file-list .name { overflow-wrap: anywhere; }
+  #file-list .size { color: var(--muted); white-space: nowrap; }
+  .file-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  #preview { margin-top: 14px; }
+  #preview .empty { color: var(--muted); font-size: 0.92rem; text-align: center; padding: 30px 10px; border: 1px solid var(--line); border-radius: var(--radius); }
+  #preview figure { margin: 0 0 12px; }
+  #preview figcaption { color: var(--muted); font-size: 0.82rem; margin-bottom: 4px; }
+  #preview img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 4px; }
+  #preview iframe { display: block; width: 100%; height: 75vh; border: 1px solid var(--line); border-radius: 4px; }
+  #preview-toggle { display: none; }
+
+  /* Buttons */
+  button {
+    font: inherit; cursor: pointer; border-radius: 6px; padding: 9px 14px;
+    border: 1px solid var(--line); background: var(--panel); color: var(--text);
+  }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  button.primary:hover:not(:disabled) { background: var(--accent-dark); }
+  button:disabled { opacity: 0.55; cursor: not-allowed; }
+  button.remove { padding: 2px 9px; font-size: 1rem; line-height: 1.2; }
+  #read-button { width: 100%; margin-top: 14px; padding: 12px; font-size: 1rem; }
+
+  /* Waiting */
+  #waiting { margin-top: 12px; padding: 12px; border-radius: var(--radius); background: #eef4fd; border: 1px solid #c9dbf5; }
+  #waiting .status { font-weight: 600; margin: 0; }
+  #waiting .hint { color: var(--muted); font-size: 0.88rem; margin: 4px 0 10px; }
+  .spinner {
+    display: inline-block; width: 14px; height: 14px; margin-right: 8px; vertical-align: -2px;
+    border: 2px solid #9dbbe8; border-top-color: var(--accent); border-radius: 50%;
+    animation: spin 0.9s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Right: the form */
+  .banner { padding: 10px 12px; border-radius: 6px; margin: 0 0 14px; border: 1px solid; }
+  .banner p { margin: 0; }
+  .banner p + p { margin-top: 4px; }
+  .banner.info { background: #eef4fd; border-color: #c9dbf5; }
+  .banner.warning { background: var(--warn-bg); border-color: var(--warn-line); color: var(--warn-text); }
+  .banner.error { background: var(--error-bg); border-color: var(--error-line); color: var(--error-text); }
+  .banner.success { background: var(--ok-bg); border-color: var(--ok-line); color: var(--ok-text); }
+  fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+  .field { margin-bottom: 14px; }
+  .row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 12px; }
+  label { display: block; font-weight: 600; font-size: 0.92rem; margin-bottom: 4px; }
+  input[type=text] {
+    width: 100%; font: inherit; padding: 9px 10px;
+    border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--text);
+  }
+  input[type=text]:focus { outline: 2px solid #9dbbe8; border-color: var(--accent); }
+  .field.has-warning input { border-color: var(--warn-line); background: var(--warn-bg); }
+  .field.has-error input { border-color: var(--error-line); background: var(--error-bg); }
+  .msg { margin: 5px 0 0; font-size: 0.86rem; }
+  .msg.warning { color: var(--warn-text); }
+  .msg.warning::before { content: "⚠ "; }
+  .msg.error { color: var(--error-text); }
+  .msg.source { color: var(--muted); }
+  .msg.source .tag { font-weight: 600; }
+  .form-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
+  #submit-button { flex: 1; padding: 12px; font-size: 1rem; }
+
+  /* Mobile: one column, bill first, smaller preview */
+  @media (max-width: 860px) {
+    main { grid-template-columns: 1fr; padding: 12px; gap: 12px; }
+    #bill-panel { position: static; }
+    #preview-toggle { display: inline-block; margin-bottom: 8px; }
+    #preview:not(.expanded) .pages { max-height: 45vh; overflow: auto; }
+    #preview iframe { height: 60vh; }
+    .row { grid-template-columns: 1fr; gap: 0; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Συμπλήρωση σύμβασης από λογαριασμό ρεύματος</h1>
+  <p>Ανέβασε τον λογαριασμό, έλεγξε τα στοιχεία με το χαρτί και υπόβαλε.</p>
+</header>
+
+<main>
+  <!-- Left: the bill -->
+  <section class="panel" id="bill-panel" aria-labelledby="bill-title">
+    <h2 id="bill-title">1. Ο λογαριασμός</h2>
+
+    <div id="dropzone">
+      <button type="button" class="primary" id="choose-button">Φωτογράφισε ή διάλεξε αρχείο</button>
+      <p class="or">ή σύρε τα αρχεία εδώ</p>
+      <p class="limits">PDF, JPG ή PNG · έως 5 αρχεία (π.χ. μία φωτογραφία ανά σελίδα) · έως 10 MB το καθένα</p>
+      <input type="file" id="file-input" accept="application/pdf,image/jpeg,image/png" multiple hidden>
+    </div>
+
+    <div class="banner error" id="upload-error" role="alert" hidden><p></p></div>
+
+    <ul id="file-list" aria-label="Επιλεγμένα αρχεία"></ul>
+    <div class="file-actions">
+      <button type="button" id="add-button" hidden>+ Πρόσθεσε σελίδα</button>
+    </div>
+
+    <button type="button" class="primary" id="read-button" disabled>Ανάγνωση λογαριασμού</button>
+
+    <div id="waiting" hidden>
+      <p class="status" role="status"><span class="spinner" aria-hidden="true"></span><span id="waiting-text">Διαβάζω τον λογαριασμό…</span></p>
+      <p class="hint">Συνήθως 20–40″. Αν αργεί, μπορείς να τη συμπληρώσεις με το χέρι.</p>
+      <button type="button" id="cancel-button">Άκυρο, συμπληρώνω με το χέρι</button>
+    </div>
+
+    <div id="preview">
+      <button type="button" id="preview-toggle" hidden>Μεγέθυνση προεπισκόπησης</button>
+      <div class="pages" id="preview-pages">
+        <p class="empty">Η προεπισκόπηση του λογαριασμού θα εμφανιστεί εδώ.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Right: the form -->
+  <section class="panel" id="form-panel" aria-labelledby="form-title">
+    <h2 id="form-title">2. Τα στοιχεία της σύμβασης</h2>
+
+    <div class="banner" id="form-message" aria-live="polite" hidden></div>
+
+    <form id="bill-form" novalidate autocomplete="off">
+      <fieldset id="fields">
+        <div class="field" data-field="full_name">
+          <label for="full_name">Ονοματεπώνυμο δικαιούχου</label>
+          <input type="text" id="full_name" name="full_name" required autocomplete="off" autocapitalize="characters" spellcheck="false">
+          <div class="messages"></div>
+        </div>
+
+        <div class="field" data-field="address">
+          <label for="address">Διεύθυνση παροχής (οδός και αριθμός)</label>
+          <input type="text" id="address" name="address" required autocomplete="off" autocapitalize="characters" spellcheck="false">
+          <div class="messages"></div>
+        </div>
+
+        <div class="row">
+          <div class="field" data-field="postal_code">
+            <label for="postal_code">ΤΚ</label>
+            <input type="text" id="postal_code" name="postal_code" required autocomplete="off" inputmode="numeric" spellcheck="false">
+            <div class="messages"></div>
+          </div>
+          <div class="field" data-field="city">
+            <label for="city">Πόλη / Περιοχή</label>
+            <input type="text" id="city" name="city" required autocomplete="off" autocapitalize="characters" spellcheck="false">
+            <div class="messages"></div>
+          </div>
+        </div>
+
+        <div class="field" data-field="supply_number">
+          <label for="supply_number">Αριθμός παροχής</label>
+          <input type="text" id="supply_number" name="supply_number" required autocomplete="off" inputmode="numeric" spellcheck="false">
+          <div class="messages"></div>
+        </div>
+      </fieldset>
+
+      <div class="form-actions">
+        <button type="submit" class="primary" id="submit-button">Υποβολή</button>
+        <button type="button" id="reset-button">Νέος λογαριασμός</button>
+      </div>
+    </form>
+  </section>
+</main>
+
+<script>
+"use strict";
+// Every value from the server or the user is written with textContent or
+// value, never innerHTML: a bill could contain text that looks like HTML.
+
+const LIMITS = { maxFiles: 5, maxFileBytes: 10 * 1024 * 1024, maxTotalBytes: 14 * 1024 * 1024 };
+const FIELDS = ["full_name", "address", "postal_code", "city", "supply_number"];
+const FIELD_NAMES = {
+  full_name: "Ονοματεπώνυμο", address: "Διεύθυνση", postal_code: "ΤΚ",
+  city: "Πόλη / Περιοχή", supply_number: "Αριθμός παροχής",
+};
+const MOBILE = window.matchMedia("(max-width: 860px)");
+
+const state = {
+  files: [],          // File objects, in page order
+  urls: [],           // blob: URLs of the preview, released on change
+  extraction: null,   // { id, model, suggested } from the last reading
+  controller: null,   // AbortController of the reading in progress
+  timer: null,
+  requestId: 0,       // ignores answers to readings that were cancelled or replaced
+};
+
+const $ = (id) => document.getElementById(id);
+const fileInput = $("file-input");
+const fieldset = $("fields");
+
+// --- Small helpers ---------------------------------------------------------
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function formatSize(bytes) {
+  return bytes < 1024 * 1024
+    ? `${Math.max(1, Math.round(bytes / 1024))} KB`
+    : `${(bytes / 1024 / 1024).toFixed(1).replace(".", ",")} MB`;
+}
+
+function kindOf(file) {
+  const type = (file.type || "").toLowerCase();
+  const name = file.name.toLowerCase();
+  if (type === "application/pdf" || name.endsWith(".pdf")) return "pdf";
+  if (["image/jpeg", "image/png"].includes(type) || /\.(jpe?g|png)$/.test(name)) return "image";
+  return null;
+}
+
+async function readJson(response) {
+  try { return await response.json(); } catch { return null; }
+}
+
+function serverMessage(data, fallback) {
+  return data && typeof data.detail === "string" ? data.detail : fallback;
+}
+
+function showBanner(node, kind, lines) {
+  node.className = `banner ${kind}`;
+  node.replaceChildren(...lines.map((line) => el("p", "", line)));
+  node.hidden = false;
+}
+
+function hideBanner(node) {
+  node.hidden = true;
+  node.replaceChildren();
+}
+
+// --- Files and preview -----------------------------------------------------
+
+function checkFiles(files) {
+  if (files.length > LIMITS.maxFiles) return `Έως ${LIMITS.maxFiles} αρχεία για έναν λογαριασμό.`;
+  let total = 0;
+  for (const file of files) {
+    if (!kindOf(file)) return `Το «${file.name}» δεν είναι PDF, JPG ή PNG.`;
+    if (file.size > LIMITS.maxFileBytes) return `Το «${file.name}» είναι πάνω από 10 MB.`;
+    total += file.size;
+  }
+  if (total > LIMITS.maxTotalBytes) return "Τα αρχεία μαζί είναι πάνω από 14 MB.";
+  return null;
+}
+
+function addFiles(fileList, replace) {
+  const incoming = Array.from(fileList);
+  if (!incoming.length) return;
+  const next = replace ? incoming : state.files.concat(incoming);
+  const problem = checkFiles(next);
+  if (problem) {
+    showBanner($("upload-error"), "error", [problem]);
+    return;
+  }
+  hideBanner($("upload-error"));
+  setFiles(next);
+}
+
+function setFiles(files) {
+  state.urls.forEach((url) => URL.revokeObjectURL(url));
+  state.urls = [];
+  state.files = files;
+  renderFiles();
+  renderPreview();
+}
+
+function renderFiles() {
+  const list = $("file-list");
+  list.replaceChildren(...state.files.map((file, index) => {
+    const item = el("li");
+    const name = el("span", "name", file.name);
+    const size = el("span", "size", formatSize(file.size));
+    const remove = el("button", "remove", "×");
+    remove.type = "button";
+    remove.setAttribute("aria-label", `Αφαίρεση ${file.name}`);
+    remove.addEventListener("click", () => {
+      setFiles(state.files.filter((_, i) => i !== index));
+      hideBanner($("upload-error"));
+    });
+    item.append(name, size, remove);
+    return item;
+  }));
+  const busy = Boolean(state.controller);
+  // "Add page" is for photos (one per page); a PDF already holds all its pages.
+  const onlyPhotos = state.files.length > 0 && state.files.every((file) => kindOf(file) === "image");
+  $("add-button").hidden = !onlyPhotos || state.files.length >= LIMITS.maxFiles;
+  $("read-button").disabled = busy || state.files.length === 0;
+  list.querySelectorAll("button").forEach((button) => { button.disabled = busy; });
+}
+
+function renderPreview() {
+  const pages = $("preview-pages");
+  if (!state.files.length) {
+    pages.replaceChildren(el("p", "empty", "Η προεπισκόπηση του λογαριασμού θα εμφανιστεί εδώ."));
+    $("preview-toggle").hidden = true;
+    return;
+  }
+  pages.replaceChildren(...state.files.map((file, index) => {
+    const url = URL.createObjectURL(file);
+    state.urls.push(url);
+    const figure = el("figure");
+    const caption = state.files.length > 1 ? `Αρχείο ${index + 1}: ${file.name}` : file.name;
+    figure.append(el("figcaption", "", caption));
+    if (kindOf(file) === "pdf") {
+      const frame = el("iframe");
+      frame.src = url;
+      frame.title = `Προεπισκόπηση ${file.name}`;
+      figure.append(frame);
+    } else {
+      const image = el("img");
+      image.src = url;
+      image.alt = `Προεπισκόπηση ${file.name}`;
+      figure.append(image);
+    }
+    return figure;
+  }));
+  $("preview-toggle").hidden = false;
+}
+
+$("choose-button").addEventListener("click", () => { fileInput.dataset.mode = "replace"; fileInput.click(); });
+$("add-button").addEventListener("click", () => { fileInput.dataset.mode = "append"; fileInput.click(); });
+fileInput.addEventListener("change", () => {
+  addFiles(fileInput.files, fileInput.dataset.mode !== "append");
+  fileInput.value = "";  // so the same file can be chosen again
+});
+
+const dropzone = $("dropzone");
+dropzone.addEventListener("dragover", (event) => {
+  event.preventDefault();
+  if (!state.controller) dropzone.classList.add("dragging");
+});
+dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragging"));
+dropzone.addEventListener("drop", (event) => {
+  event.preventDefault();
+  dropzone.classList.remove("dragging");
+  if (!state.controller) addFiles(event.dataTransfer.files, false);
+});
+
+$("preview-toggle").addEventListener("click", () => {
+  const expanded = $("preview").classList.toggle("expanded");
+  $("preview-toggle").textContent = expanded ? "Σμίκρυνση προεπισκόπησης" : "Μεγέθυνση προεπισκόπησης";
+});
+
+// --- Field messages --------------------------------------------------------
+
+function fieldBox(name) {
+  return document.querySelector(`.field[data-field="${name}"]`);
+}
+
+function addFieldMessage(name, kind, text) {
+  const box = fieldBox(name);
+  box.querySelector(".messages").append(el("p", `msg ${kind}`, text));
+  if (kind === "warning") box.classList.add("has-warning");
+  if (kind === "error") box.classList.add("has-error");
+}
+
+function addSource(name, label, printed) {
+  if (!printed) return;
+  const line = el("p", "msg source");
+  const tag = el("span", "tag", "Στον λογαριασμό: ");
+  const cleanLabel = label ? label.trim().replace(/:\s*$/, "") : "";
+  const value = printed.replace(/\s*\n\s*/g, " / ");
+  line.append(tag, document.createTextNode(cleanLabel ? `${cleanLabel}: ${value}` : value));
+  fieldBox(name).querySelector(".messages").append(line);
+}
+
+function clearFieldMessages(kinds) {
+  for (const name of FIELDS) {
+    const box = fieldBox(name);
+    for (const kind of kinds) {
+      box.querySelectorAll(`.msg.${kind}`).forEach((node) => node.remove());
+      if (kind === "warning") box.classList.remove("has-warning");
+      if (kind === "error") box.classList.remove("has-error");
+    }
+  }
+}
+
+// --- Reading the bill ------------------------------------------------------
+
+function setBusy(busy) {
+  $("waiting").hidden = !busy;
+  $("choose-button").disabled = busy;
+  $("add-button").disabled = busy;
+  fieldset.disabled = busy;
+  $("submit-button").disabled = busy;
+  clearInterval(state.timer);
+  if (busy) {
+    const start = performance.now();
+    const tick = () => {
+      const seconds = Math.floor((performance.now() - start) / 1000);
+      $("waiting-text").textContent = `Διαβάζω τον λογαριασμό… ${seconds}″`;
+    };
+    tick();
+    state.timer = setInterval(tick, 250);
+  } else {
+    state.controller = null;
+  }
+  renderFiles();
+}
+
+async function startReading() {
+  if (!state.files.length || state.controller) return;
+  const body = new FormData();
+  state.files.forEach((file) => body.append("files", file, file.name));
+
+  const id = ++state.requestId;
+  state.controller = new AbortController();
+  state.extraction = null;
+  hideBanner($("form-message"));
+  hideBanner($("upload-error"));
+  clearFieldMessages(["warning", "error", "source"]);
+  setBusy(true);
+
+  try {
+    const response = await fetch("/api/extract", { method: "POST", body, signal: state.controller.signal });
+    const data = await readJson(response);
+    if (id !== state.requestId) return;
+    if (response.ok && data) {
+      fillForm(data);
+    } else if (response.status === 400) {
+      showBanner($("upload-error"), "error", [serverMessage(data, "Το αρχείο δεν έγινε δεκτό.")]);
+    } else {
+      showBanner($("form-message"), "error", [
+        serverMessage(data, "Η ανάγνωση απέτυχε. Δοκίμασε ξανά ή συμπλήρωσε τη φόρμα με το χέρι."),
+      ]);
+    }
+  } catch (error) {
+    if (id !== state.requestId) return;
+    if (error.name === "AbortError") {
+      showBanner($("form-message"), "info", ["Η ανάγνωση ακυρώθηκε. Συμπλήρωσε τη φόρμα με το χέρι."]);
+    } else {
+      showBanner($("form-message"), "error", [
+        "Δεν υπάρχει σύνδεση με τον server. Δοκίμασε ξανά ή συμπλήρωσε τη φόρμα με το χέρι.",
+      ]);
+    }
+  } finally {
+    if (id === state.requestId) setBusy(false);
+  }
+}
+
+function fillForm(data) {
+  for (const name of FIELDS) $(name).value = data.form[name] || "";
+  state.extraction = { id: data.extraction_id, model: data.metrics.model, suggested: data.form };
+
+  const lines = [];
+  const flagged = new Set();
+  for (const warning of data.warnings) {
+    if (FIELDS.includes(warning.field)) {
+      addFieldMessage(warning.field, "warning", warning.message);
+      flagged.add(warning.field);
+    } else {
+      lines.push(warning.message);  // e.g. "not an electricity bill"
+    }
+  }
+
+  // Where on the paper to look: the line and number as printed, with their label.
+  const read = data.extraction;
+  addSource("address", read.supply_address_label, read.supply_address_line);
+  addSource("supply_number", read.supply_number_label, read.supply_number);
+
+  const seconds = data.metrics.latency_seconds.toFixed(1).replace(".", ",");
+  const summary = flagged.size === 0
+    ? "Δεν βρέθηκε κάτι ύποπτο. Έλεγξε τα πεδία με τον λογαριασμό πριν την υποβολή."
+    : flagged.size === 1
+      ? "Έλεγξε το σημειωμένο πεδίο με τον λογαριασμό."
+      : `Έλεγξε τα ${flagged.size} σημειωμένα πεδία με τον λογαριασμό.`;
+  lines.push(`${summary} (Διαβάστηκε σε ${seconds}″.)`);
+  showBanner($("form-message"), lines.length > 1 || flagged.size ? "warning" : "info", lines);
+
+  if (MOBILE.matches) $("form-panel").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+$("read-button").addEventListener("click", startReading);
+$("cancel-button").addEventListener("click", () => {
+  if (state.controller) state.controller.abort();
+});
+
+// --- Submitting ------------------------------------------------------------
+
+function showSubmitErrors(data) {
+  const detail = data && data.detail;
+  if (detail && Array.isArray(detail.errors)) {
+    detail.errors.forEach((error) => addFieldMessage(error.field, "error", error.message));
+    showBanner($("form-message"), "error", [detail.message || "Διόρθωσε τα σημειωμένα πεδία."]);
+    return;
+  }
+  if (Array.isArray(detail)) {  // FastAPI's own validation errors
+    detail.forEach((error) => {
+      const name = Array.isArray(error.loc) ? error.loc[error.loc.length - 1] : null;
+      if (FIELDS.includes(name)) addFieldMessage(name, "error", "Το πεδίο είναι υποχρεωτικό.");
+    });
+  }
+  showBanner($("form-message"), "error", ["Διόρθωσε τα σημειωμένα πεδία."]);
+}
+
+function showDone(data) {
+  for (const name of FIELDS) $(name).value = data.form[name] || "";
+  const lines = ["Υποβλήθηκε."];
+  if (state.extraction) {
+    lines.push(data.corrected_fields.length
+      ? `Διόρθωσες: ${data.corrected_fields.map((name) => FIELD_NAMES[name] || name).join(", ")}.`
+      : "Κράτησες όλες τις τιμές που προτάθηκαν.");
+  }
+  data.notes.forEach((note) => lines.push(note.message));
+  showBanner($("form-message"), "success", lines);
+  fieldset.disabled = true;
+  $("submit-button").disabled = true;
+  $("reset-button").focus();
+}
+
+$("bill-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (state.controller) return;
+  clearFieldMessages(["error"]);
+
+  const values = {};
+  for (const name of FIELDS) values[name] = $(name).value.trim();
+  const empty = FIELDS.filter((name) => !values[name]);
+  if (empty.length) {
+    empty.forEach((name) => addFieldMessage(name, "error", "Το πεδίο είναι υποχρεωτικό."));
+    showBanner($("form-message"), "error", ["Συμπλήρωσε τα πεδία που λείπουν."]);
+    $(empty[0]).focus();
+    return;
+  }
+
+  const payload = {
+    form: values,
+    suggested: state.extraction ? state.extraction.suggested : null,
+    extraction_id: state.extraction ? state.extraction.id : null,
+    model: state.extraction ? state.extraction.model : null,
+  };
+  $("submit-button").disabled = true;
+  let done = false;
+  try {
+    const response = await fetch("/api/submit", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await readJson(response);
+    if (response.ok && data) {
+      showDone(data);
+      done = true;
+    } else if (response.status === 422) {
+      showSubmitErrors(data);
+    } else {
+      showBanner($("form-message"), "error", ["Η υποβολή απέτυχε. Δοκίμασε ξανά."]);
+    }
+  } catch {
+    showBanner($("form-message"), "error", ["Δεν υπάρχει σύνδεση με τον server. Δοκίμασε ξανά."]);
+  } finally {
+    if (!done) $("submit-button").disabled = false;
+  }
+});
+
+// --- New bill --------------------------------------------------------------
+
+$("reset-button").addEventListener("click", () => {
+  state.requestId++;  // an answer still on its way is ignored
+  if (state.controller) state.controller.abort();
+  setBusy(false);
+  setFiles([]);
+  state.extraction = null;
+  $("bill-form").reset();
+  clearFieldMessages(["warning", "error", "source"]);
+  hideBanner($("form-message"));
+  hideBanner($("upload-error"));
+  fieldset.disabled = false;
+  $("submit-button").disabled = false;
+  window.scrollTo({ top: 0, behavior: "smooth" });
+});
+</script>
+</body>
+</html>
