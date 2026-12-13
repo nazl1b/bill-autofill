@@ -23,9 +23,13 @@
     --primary: #263D32;        /* buttons; white text on it 11.7:1 */
     --primary-hover: #1B2E25;
     --secondary: #496B55;      /* links, outlines of secondary buttons, focus ring; 6.0:1 on white */
-    --sage: #829B80;           /* decoration and field borders only; 3.0:1 on white */
+    --sage: #829B80;           /* decoration only (drop area, icons); 3.0:1 on white */
+    --header-subtle: #C9D6C5;  /* light sage: the subtitle on the dark header, 7.7:1 */
+    --faint: #B4BEB6;          /* decorative only (the empty viewer's icon) */
+    --field-line: #858C88;     /* field borders: neutral grey, so fields never look like buttons; 3.4:1 on white */
     --sage-light: #E9EFE6;     /* highlights; never the only sign of a state (1.2:1) */
-    --page: #F7F8F5;
+    --page-bg: #F1F5EF;        /* page background, a light sage tint; white cards 1.1:1 on it */
+    --page: #F7F8F5;           /* neutral light grey surfaces: waiting box, info message, viewer */
     --card: #FFFFFF;
     --hairline: #DDE2DA;       /* card outlines (decorative) */
     --text: #1F2421;           /* charcoal, 15.8:1 on white */
@@ -52,7 +56,11 @@
     font-weight: 400;
     line-height: 1.5;
     color: var(--text);
-    background: var(--page);
+    background: var(--page-bg);
+    /* Desktop: the page is one screen and both cards end at the same height.
+       Below 640px of height the page scrolls instead of squeezing the cards. */
+    display: flex; flex-direction: column;
+    height: 100vh; height: 100dvh; min-height: 640px;
   }
   h1, h2 { font-weight: 600; letter-spacing: -0.01em; margin: 0; }
   p { margin: 0; }
@@ -67,39 +75,45 @@
 
   /* Header */
   header {
+    flex: none;
     display: flex; align-items: center; gap: 12px;
     /* the logo lines up with the left edge of the centred page below */
     min-height: 56px; padding: 0 max(24px, calc((100% - 1400px) / 2 + 24px));
-    background: var(--card);
-    border-bottom: 1px solid var(--hairline);
+    background: var(--primary);  /* dark forest green: the palette's anchor */
   }
+  header { padding-top: 8px; padding-bottom: 8px; }
   header img { display: block; width: 34px; height: 34px; }
-  header h1 { font-size: 23px; letter-spacing: -0.02em; }
+  header h1 { font-size: 23px; line-height: 1.2; letter-spacing: -0.02em; color: #fff; }
+  header .tagline { font-size: 13px; line-height: 1.3; color: var(--header-subtle); }
 
   /* Layout: a centred page of at most 1400px; the bill about 57%, the form about 43%.
-     Each column is as tall as its content; the page scrolls as a whole. */
+     Both cards fill the height under the header, so they always end together;
+     what does not fit scrolls inside its card (the bill's pages, the form's fields). */
   main {
+    flex: 1; min-height: 0;
     display: grid;
     grid-template-columns: minmax(0, 4fr) minmax(380px, 3fr);
-    align-items: start;
+    grid-template-rows: minmax(0, 1fr);
     gap: 24px;
-    max-width: 1400px;
+    width: 100%; max-width: 1400px;
     margin: 0 auto;
     padding: 24px;
   }
   .panel {
-    display: flex; flex-direction: column;
+    display: flex; flex-direction: column; min-height: 0;
     background: var(--card);
     border: 1px solid var(--hairline);
     border-radius: var(--radius);
+    overflow: hidden;
   }
-  #bill-panel { position: sticky; top: 16px; }  /* the bill stays in view while the form scrolls */
   .panel-head {
+    flex: none;
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
     min-height: 72px; padding: 16px 24px 12px;
   }
-  .panel h2 { font-size: 16px; }
+  .panel h2 { font-size: 16px; color: var(--primary); }
   .panel-body {
+    flex: 1; min-height: 0;
     display: flex; flex-direction: column; gap: 12px;
     padding: 0 24px 24px;
   }
@@ -115,7 +129,7 @@
     background: var(--card); color: var(--primary);
     cursor: pointer;
   }
-  button:hover:not(:disabled) { background: var(--sage-light); }
+  button:hover:not(:disabled) { background: var(--sage-light); border-color: var(--primary); }
   button.primary { background: var(--primary); border-color: var(--primary); color: #fff; font-weight: 600; }
   button.primary:hover:not(:disabled) { background: var(--primary-hover); border-color: var(--primary-hover); }
   button.link {
@@ -123,9 +137,9 @@
     border-color: transparent; background: transparent; color: var(--secondary);
     text-decoration: underline; text-underline-offset: 3px;
   }
-  button.link:hover:not(:disabled) { background: transparent; color: var(--primary); text-decoration-thickness: 2px; }
+  button.link:hover:not(:disabled) { background: transparent; border-color: transparent; color: var(--primary); text-decoration-thickness: 2px; }
   button.icon-only { width: 44px; padding: 0; border-color: transparent; background: transparent; color: var(--muted); }
-  button.icon-only:hover:not(:disabled) { color: var(--primary); }
+  button.icon-only:hover:not(:disabled) { border-color: transparent; color: var(--primary); }
   button:disabled {
     cursor: not-allowed;
     background: var(--sage-light); border-color: var(--sage-light); color: var(--disabled-text);
@@ -134,8 +148,9 @@
   :focus-visible { outline: 2px solid var(--secondary); outline-offset: 2px; }
   button.wide { width: 100%; }
 
-  /* Upload: a drop area of ordinary size */
+  /* Upload: a drop area of ordinary size; the empty viewer below shows where the bill will open */
   #dropzone {
+    flex: none;
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
     padding: 32px 16px;
     border: 1px dashed var(--sage);
@@ -149,7 +164,7 @@
   .limits { color: var(--muted); font-size: 13px; }
 
   /* After a file is chosen: a compact bar (files, actions), then the bill */
-  #bill-tools { display: flex; flex-direction: column; gap: 12px; }
+  #bill-tools { flex: none; display: flex; flex-direction: column; gap: 12px; }
   #file-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }
   #file-list li {
     display: flex; align-items: center; gap: 8px;
@@ -163,21 +178,23 @@
   .tool-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; }
 
   /* Waiting */
+  /* Neutral: waiting is not a success; green is kept for actions and for "submitted" */
   #waiting {
+    flex: none;
     display: flex; align-items: center; flex-wrap: wrap; gap: 12px 16px;
     padding: 12px 16px;
-    border: 1px solid var(--sage); border-radius: var(--radius);
-    background: var(--sage-light); color: var(--primary);
+    border: 1px solid var(--hairline); border-radius: var(--radius);
+    background: var(--page); color: var(--text);
   }
   #waiting .status { display: flex; align-items: center; gap: 8px; font-weight: 500; }
+  #waiting .status .icon { color: var(--muted); }
   #waiting button { margin-left: auto; }
 
-  /* Preview: as tall as the screen allows under the file bar, at least 480px,
-     so the whole bill column fits without scrolling the page */
-  #preview { display: flex; flex-direction: column; gap: 8px; }
+  /* Preview: fills the rest of the card; the pages scroll inside it, the card never grows */
+  #preview { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
   .preview-head { display: none; }  /* the size toggle is for phones only */
   #preview .pages {
-    height: max(480px, calc(100vh - 330px)); overflow: auto;
+    flex: 1; min-height: 0; overflow: auto;
     display: flex; flex-direction: column; gap: 16px;
     padding: 12px;
     background: var(--page);
@@ -186,8 +203,14 @@
   #preview figure { margin: 0; }
   #preview figure.pdf { flex: 1 0 auto; min-height: 100%; display: flex; flex-direction: column; }  /* one PDF fills the viewer */
   #preview figcaption { color: var(--muted); font-size: 12.5px; margin-bottom: 4px; }
+  #preview .empty {
+    margin: auto;
+    display: flex; flex-direction: column; align-items: center; gap: 12px;
+    color: var(--muted); font-size: 13.5px; text-align: center;
+  }
+  #preview .empty .icon { width: 32px; height: 32px; stroke-width: 1.5; color: var(--faint); }
   #preview img {
-    display: block; max-width: 100%; height: auto; margin: 0 auto;
+    display: block; width: 100%; height: auto;
     background: var(--card); border: 1px solid var(--hairline); border-radius: var(--radius-small);
   }
   #preview iframe {
@@ -205,28 +228,36 @@
   }
   .banner .icon { margin-top: 2px; }
   .banner .lines p + p { margin-top: 4px; }
-  .banner.info { background: var(--sage-light); border-color: var(--sage); color: var(--primary); }
-  .banner.success { background: var(--sage-light); border-color: var(--secondary); color: var(--primary); }
+  .banner.info { background: var(--page); border-color: var(--hairline); color: var(--text); }  /* neutral */
+  .banner.info .icon { color: var(--muted); }
+  .banner.success { background: var(--sage-light);  /* the only green message */ border-color: var(--secondary); color: var(--primary); }
   .banner.warning { background: var(--warn-bg); border-color: var(--warn-line); color: var(--warn-text); }
   .banner.error { background: var(--error-bg); border-color: var(--error-line); color: var(--error-text); }
   #upload-error { margin: 0; }
 
-  /* Form: "Υποβολή" alone, full width, at the end of the form */
-  .form-scroll { padding: 0 24px 8px; }
+  /* Form: the fields scroll inside the card if they do not fit; "Υποβολή" stays at its bottom */
+  #bill-form { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .form-scroll { flex: 1; min-height: 0; overflow: auto; padding: 0 24px 8px; }
   fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
   .field { margin-bottom: 16px; }
-  .row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 12px; }
   label { display: block; margin-bottom: 8px; font-size: 14px; font-weight: 500; }
   input[type=text] {
     width: 100%; min-height: 44px; padding: 0 12px;
     font: inherit; font-size: 16px;  /* 16px: iPhone does not zoom in on focus */
     color: var(--text); background: var(--card);
-    border: 1px solid var(--sage); border-radius: var(--radius);
+    border: 1px solid var(--field-line); border-radius: var(--radius);
   }
-  input[type=text]:focus { border-color: var(--primary); outline: 2px solid var(--secondary); outline-offset: 1px; }
   input[type=text]:disabled { background: var(--page); color: var(--disabled-text); }
   .field.has-warning input { border-color: var(--warn-line); background: var(--warn-bg); }
   .field.has-error input { border-color: var(--error-line); background: var(--error-bg); }
+  /* Focus: one line only. The field's own border turns dark green and 2px thick
+     (the inner pixel is a shadow, so nothing moves). Grey to dark green is 3.4:1.
+     The transparent outline is still drawn in Windows high-contrast mode. */
+  .field input[type=text]:focus {
+    border-color: var(--primary);
+    box-shadow: inset 0 0 0 1px var(--primary);
+    outline: 2px solid transparent; outline-offset: 0;
+  }
 
   .msg { display: flex; gap: 8px; align-items: flex-start; margin-top: 8px; font-size: 13.5px; }
   .msg .icon { margin-top: 2px; }
@@ -249,25 +280,26 @@
     font-feature-settings: "tnum" 1, "zero" 1;
   }
 
-  .form-actions { padding: 8px 24px 24px; }
+  .form-actions { flex: none; padding: 16px 24px 24px; border-top: 1px solid var(--hairline); }
 
   /* Mobile: one column, the page scrolls as a whole, the bill first */
   @media (max-width: 860px) {
-    header { padding: 0 16px; }
-    main { display: flex; flex-direction: column; align-items: stretch; gap: 12px; padding: 12px; }
-    #bill-panel { position: static; }
+    body { display: block; height: auto; min-height: 0; }
+    header { padding-left: 16px; padding-right: 16px; }
+    main { display: flex; flex-direction: column; gap: 12px; padding: 12px; }
+    .panel { overflow: visible; }
+    #preview.is-empty { display: none; }
     .panel-head { min-height: 64px; padding: 12px 16px 8px; }
     .panel-body { padding: 0 16px 16px; }
     #dropzone { padding: 24px 16px; }
     .preview-head { display: flex; justify-content: flex-end; }
-    #preview .pages { height: auto; }
+    #preview .pages { flex: none; }
     #preview:not(.expanded) .pages { max-height: 45vh; }
     #preview figure.pdf { min-height: 60vh; }
     #read-button { flex: 1 1 100%; }
     #waiting button { margin-left: 0; width: 100%; }
-    .form-scroll { padding: 0 16px 8px; }
+    .form-scroll { overflow: visible; padding: 0 16px 8px; }
     .form-actions { padding: 12px 16px 16px; }
-    .row { grid-template-columns: 1fr; gap: 0; }
   }
 </style>
 </head>
@@ -305,11 +337,15 @@
   <svg class="icon" data-icon="remove" aria-hidden="true"><use href="#i-x"></use></svg>
   <svg class="icon" data-icon="expand" aria-hidden="true"><use href="#i-maximize-2"></use></svg>
   <svg class="icon" data-icon="shrink" aria-hidden="true"><use href="#i-minimize-2"></use></svg>
+  <svg class="icon" data-icon="placeholder" aria-hidden="true"><use href="#i-file-text"></use></svg>
 </template>
 
 <header>
   <img src="/static/favicon.svg" alt="" width="34" height="34">
-  <h1>Bill Autofill</h1>
+  <div>
+    <h1>Bill Autofill</h1>
+    <p class="tagline">Συμπλήρωση σύμβασης από λογαριασμό ρεύματος</p>
+  </div>
 </header>
 
 <main>
@@ -326,7 +362,9 @@
     <div class="panel-body">
       <div id="dropzone">
         <svg class="icon large drop-icon" aria-hidden="true"><use href="#i-upload"></use></svg>
-        <button type="button" id="choose-button">Επιλογή αρχείου ή φωτογραφίας</button>
+        <!-- Primary here: with no file yet, choosing one is the next step. Once a file
+             is chosen this area is hidden and "Ανάγνωση λογαριασμού" is the primary. -->
+        <button type="button" class="primary" id="choose-button">Επιλογή αρχείου ή φωτογραφίας</button>
         <p class="or">ή σύρετε τα αρχεία εδώ</p>
         <p class="limits">PDF, JPG ή PNG, έως 5 αρχεία των 10 MB</p>
         <input type="file" id="file-input" accept="application/pdf,image/jpeg,image/png" multiple hidden>
@@ -356,11 +394,16 @@
         </button>
       </div>
 
-      <div id="preview" hidden>
+      <div id="preview" class="is-empty">
         <div class="preview-head">
           <button type="button" class="link" id="preview-toggle"></button>
         </div>
-        <div class="pages" id="preview-pages"></div>
+        <div class="pages" id="preview-pages">
+          <div class="empty">
+            <svg class="icon" aria-hidden="true"><use href="#i-file-text"></use></svg>
+            <p>Ο λογαριασμός θα εμφανιστεί εδώ.</p>
+          </div>
+        </div>
       </div>
     </div>
   </section>
@@ -388,17 +431,16 @@
             <div class="messages"></div>
           </div>
 
-          <div class="row">
-            <div class="field" data-field="postal_code">
-              <label for="postal_code">ΤΚ</label>
-              <input type="text" id="postal_code" name="postal_code" class="digits" required autocomplete="off" inputmode="numeric" spellcheck="false">
-              <div class="messages"></div>
-            </div>
-            <div class="field" data-field="city">
-              <label for="city">Πόλη / Περιοχή</label>
-              <input type="text" id="city" name="city" required autocomplete="off" autocapitalize="characters" spellcheck="false">
-              <div class="messages"></div>
-            </div>
+          <div class="field" data-field="postal_code">
+            <label for="postal_code">ΤΚ</label>
+            <input type="text" id="postal_code" name="postal_code" class="digits" required autocomplete="off" inputmode="numeric" spellcheck="false">
+            <div class="messages"></div>
+          </div>
+
+          <div class="field" data-field="city">
+            <label for="city">Πόλη / Περιοχή</label>
+            <input type="text" id="city" name="city" required autocomplete="off" autocapitalize="characters" spellcheck="false">
+            <div class="messages"></div>
           </div>
 
           <div class="field" data-field="supply_number">
@@ -489,6 +531,18 @@ function hideBanner(node) {
   node.replaceChildren();
 }
 
+// Moving the focus by script is for keyboard users only: after a mouse or touch
+// action the browser would draw a focus ring on a button nobody moved to.
+let usingKeyboard = false;
+document.addEventListener("keydown", (event) => {
+  if (!event.ctrlKey && !event.metaKey && !event.altKey) usingKeyboard = true;
+}, true);
+document.addEventListener("pointerdown", () => { usingKeyboard = false; }, true);
+
+function moveFocus(node) {
+  if (usingKeyboard && !node.hidden) node.focus({ preventScroll: true });
+}
+
 // "Νέα σύμβαση" only when there is something to clear.
 function updateResetButton() {
   const filled = FIELDS.some((name) => $(name).value.trim());
@@ -570,7 +624,14 @@ function setPreviewToggle(expanded) {
 
 function renderPreview() {
   const pages = $("preview-pages");
-  $("preview").hidden = !state.files.length;
+  if (!state.files.length) {
+    $("preview").classList.add("is-empty");
+    const empty = el("div", "empty");
+    empty.append(icon("placeholder"), el("p", "", "Ο λογαριασμός θα εμφανιστεί εδώ."));
+    pages.replaceChildren(empty);
+    return;
+  }
+  $("preview").classList.remove("is-empty");
   pages.replaceChildren(...state.files.map((file, index) => {
     const url = URL.createObjectURL(file);
     state.urls.push(url);
@@ -580,7 +641,8 @@ function renderPreview() {
     if (state.files.length > 1) figure.append(el("figcaption", "", `Αρχείο ${index + 1}: ${file.name}`));
     if (pdf) {
       const frame = el("iframe");
-      frame.src = url;
+      // Fit to width, without the thumbnail column (Chrome and Edge; other viewers ignore it).
+      frame.src = `${url}#view=FitH&navpanes=0`;
       frame.title = `Προεπισκόπηση ${file.name}`;
       figure.append(frame);
     } else {
@@ -740,8 +802,8 @@ function setBusy(busy) {
     state.controller = null;
   }
   renderFiles();
-  if (busy && focusOnRead) $("cancel-button").focus({ preventScroll: true });
-  if (!busy && focusInWaiting && !$("read-button").hidden) $("read-button").focus({ preventScroll: true });
+  if (busy && focusOnRead) moveFocus($("cancel-button"));
+  if (!busy && focusInWaiting) moveFocus($("read-button"));
 }
 
 async function startReading() {
@@ -845,7 +907,7 @@ function showDone(data) {
   $("submit-button").disabled = true;
   state.submitted = true;
   renderFiles();
-  $("reset-button").focus();
+  moveFocus($("reset-button"));
 }
 
 $("bill-form").addEventListener("submit", async (event) => {
@@ -911,7 +973,7 @@ $("reset-button").addEventListener("click", () => {
   $("submit-button").disabled = false;
   $("preview").classList.remove("expanded");
   updateResetButton();  // hides it: focus moves to where the next bill starts
-  $("choose-button").focus({ preventScroll: true });
+  moveFocus($("choose-button"));
   window.scrollTo({ top: 0 });
 });
 </script>
