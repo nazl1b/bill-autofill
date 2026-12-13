@@ -238,7 +238,7 @@ def test_submitted_unusual_supply_number_is_accepted_as_unverified(number):
     [
         ("1234567890", "10 ψηφία"),  # too few: ΔΕΔΔΗΕ needs 11
         ("1 00527419-03 67", "13 ψηφία"),  # too many
-        ("1-07214837-Ο9", "δεν είναι ψηφία"),  # Greek omicron instead of a zero
+        ("1-07214837-Ο9", "Μόνο ψηφία"),  # Greek omicron instead of a zero
     ],
 )
 def test_submitted_impossible_supply_number_blocks(number, reason):

@@ -101,9 +101,9 @@ def text_problem(value: str | None) -> str | None:
     if not value:
         return None
     if len(value) > MAX_FIELD_LENGTH:
-        return f"Το κείμενο είναι υπερβολικά μεγάλο (πάνω από {MAX_FIELD_LENGTH} χαρακτήρες). Έλεγξέ το."
+        return f"Πολύ μεγάλο κείμενο (πάνω από {MAX_FIELD_LENGTH} χαρακτήρες). Ελέγξτε το."
     if _SUSPICIOUS_CHARACTERS & set(value):
-        return "Περιέχει χαρακτήρες που δεν υπάρχουν σε ονόματα ή διευθύνσεις (<, >, {, }). Έλεγξέ το."
+        return "Ασυνήθιστοι χαρακτήρες (<, >, {, }). Ελέγξτε το."
     return None
 
 
@@ -128,7 +128,7 @@ def normalize_postal_code(raw: str | None) -> tuple[str | None, str | None]:
     compact = re.sub(r"\s", "", raw)
     if re.fullmatch(r"[0-9]{5}", compact) and _POSTAL_CODE_MIN <= int(compact) <= _POSTAL_CODE_MAX:
         return compact, None
-    return raw.strip(), f"Ο ΤΚ «{raw.strip()}» δεν μοιάζει με ελληνικό ΤΚ (5 ψηφία). Έλεγξέ τον."
+    return raw.strip(), "Μη έγκυρος ΤΚ."
 
 
 def normalize_supply_number(raw: str | None) -> tuple[str | None, str | None]:
@@ -157,10 +157,7 @@ def normalize_supply_number(raw: str | None) -> tuple[str | None, str | None]:
         or len(digits) not in _SUPPLY_NUMBER_LENGTHS
         or not boundaries <= _SUPPLY_NUMBER_BOUNDARIES
     ):
-        return printed, (
-            f"Ο αριθμός παροχής «{printed}» δεν έχει τη συνηθισμένη δομή "
-            "(1 + 8 + 2 ψηφία, και ίσως 1 ακόμα). Έλεγξέ τον."
-        )
+        return printed, "Ασυνήθιστη μορφή. Ελέγξτε τον αριθμό."
 
     formatted = f"{digits[0]} {digits[1:9]}-{digits[9:11]}"
     if len(digits) == 12:
@@ -178,13 +175,10 @@ def supply_number_error(value: str) -> str | None:
     always a misreading, e.g. the Greek "Ο" instead of a zero.
     """
     if re.search(r"[^0-9\s\-]", value):
-        return (
-            f"Ο αριθμός παροχής «{value}» έχει χαρακτήρες που δεν είναι ψηφία. "
-            "Επιτρέπονται μόνο ψηφία, κενά και παύλες."
-        )
+        return "Μόνο ψηφία, κενά και παύλες."
     count = len(re.sub(r"[^0-9]", "", value))
     if count < min(_SUPPLY_NUMBER_LENGTHS) or count > max(_SUPPLY_NUMBER_LENGTHS):
-        return f"Ο αριθμός παροχής έχει {count} ψηφία· πρέπει να έχει 11 (ή 12)."
+        return f"Έχει {count} ψηφία. Πρέπει να έχει 11 ή 12."
     return None
 
 
@@ -214,7 +208,7 @@ def check_address_split(
     parts = [comparable(p) for p in (street, postal_code, city) if p]
     if all(p in whole for p in parts) and sum(len(p) for p in parts) == len(whole):
         return None
-    return "Η διεύθυνση παροχής δεν χωρίστηκε σωστά σε οδό, ΤΚ και πόλη. Έλεγξέ τα."
+    return "Η διεύθυνση δεν χωρίστηκε σωστά. Ελέγξτε οδό, ΤΚ και πόλη."
 
 
 # ---------------------------------------------------------------------------
@@ -232,7 +226,7 @@ def build_form(extraction: BillExtraction) -> FormSuggestion:
     if not extraction.is_electricity_bill:
         warn(
             "document",
-            "Αυτό δεν μοιάζει με λογαριασμό ρεύματος. Έλεγξε ότι ανέβασες το σωστό αρχείο.",
+            "Δεν μοιάζει με λογαριασμό ρεύματος.",
         )
 
     full_name = fix_greek_lookalikes(extraction.full_name)
@@ -248,8 +242,7 @@ def build_form(extraction: BillExtraction) -> FormSuggestion:
         postal_code_warning = None
         warn(
             "address",
-            "Δεν βρέθηκε διεύθυνση με ετικέτα παροχής. "
-            "Συμπλήρωσε οδό, ΤΚ και πόλη της παροχής.",
+            "Δεν βρέθηκε διεύθυνση παροχής. Συμπληρώστε τη.",
         )
     else:
         split_warning = check_address_split(
@@ -265,9 +258,8 @@ def build_form(extraction: BillExtraction) -> FormSuggestion:
         ):
             warn(
                 "address",
-                f"Η διεύθυνση παροχής ({address}, {postal_code}) διαφέρει από τη "
-                f"διεύθυνση αλληλογραφίας ({extraction.mailing_address}, "
-                f"{extraction.mailing_postal_code}). Βεβαιώσου ότι η φόρμα έχει της παροχής.",
+                f"Διαφέρει από τη διεύθυνση αλληλογραφίας ({extraction.mailing_address}). "
+                "Ελέγξτε ότι είναι της παροχής.",
             )
 
     if postal_code_warning:
@@ -293,7 +285,7 @@ def build_form(extraction: BillExtraction) -> FormSuggestion:
         explained |= {"postal_code", "city"}
     for name, value in form.model_dump().items():
         if not value and name not in explained:
-            warn(name, "Δεν βρέθηκε στον λογαριασμό. Συμπλήρωσέ το.")
+            warn(name, "Δεν βρέθηκε. Συμπληρώστε το.")
 
     return FormSuggestion(
         form=form,
@@ -335,13 +327,13 @@ def check_form_values(values: dict[str, str | None], *, require_all: bool) -> Su
     for name, value in cleaned.items():
         if not value:
             if require_all:
-                error(name, "Το πεδίο είναι υποχρεωτικό.")
+                error(name, "Υποχρεωτικό πεδίο.")
                 failed.add(name)
         elif len(value) > MAX_FIELD_LENGTH:
             error(name, f"Έως {MAX_FIELD_LENGTH} χαρακτήρες.")
             failed.add(name)
         elif _REFUSED_CHARACTERS & set(value):
-            error(name, "Οι χαρακτήρες < και > δεν επιτρέπονται.")
+            error(name, "Δεν επιτρέπονται οι χαρακτήρες < και >.")
             failed.add(name)
 
     postal_code, postal_code_warning = normalize_postal_code(cleaned["postal_code"])
@@ -358,7 +350,10 @@ def check_form_values(values: dict[str, str | None], *, require_all: bool) -> Su
             supply_number, structure_warning = normalize_supply_number(supply_number)
             if structure_warning:
                 notes.append(
-                    FieldWarning(field="supply_number", message="Μη επιβεβαιωμένος: " + structure_warning)
+                    FieldWarning(
+                        field="supply_number",
+                        message="Ασυνήθιστη μορφή. Θα καταχωριστεί ως μη επιβεβαιωμένος.",
+                    )
                 )
             deddie = supply_number_for_deddie(supply_number, structure_warning)
 

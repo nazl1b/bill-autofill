@@ -86,7 +86,6 @@ def prepare_files(uploads: list[tuple[str, bytes]]) -> list[BillFile]:
 
     if sum(len(f.data) for f in prepared) > MAX_TOTAL_BYTES:
         raise UploadError(
-            f"Τα αρχεία μαζί ξεπερνούν τα {MAX_TOTAL_BYTES // (1024 * 1024)} MB. "
-            "Ανέβασε λιγότερες σελίδες ή μικρότερο PDF."
+            f"Τα αρχεία μαζί ξεπερνούν τα {MAX_TOTAL_BYTES // (1024 * 1024)} MB."
         )
     return prepared

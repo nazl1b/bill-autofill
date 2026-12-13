@@ -16,6 +16,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from google.genai import errors as genai_errors
 from pydantic import BaseModel
 
@@ -31,7 +32,7 @@ INDEX_PAGE = ROOT / "static" / "index.html"
 SUBMISSIONS_FILE = ROOT / "data" / "submissions.jsonl"
 
 PROVIDER_FAILED_MESSAGE = (
-    "Ο πάροχος AI δεν απάντησε. Δοκίμασε ξανά σε λίγο ή συμπλήρωσε τη φόρμα χειροκίνητα."
+    "Η ανάγνωση απέτυχε. Δοκιμάστε ξανά ή συμπληρώστε τη φόρμα."
 )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -48,6 +49,8 @@ app = FastAPI(
         "pre-filled, with warnings for fields to check."
     ),
 )
+# The page's own font and licences: it loads nothing from other sites.
+app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 
 
 # ---------------------------------------------------------------------------
@@ -177,7 +180,7 @@ async def submit(request: SubmitRequest) -> SubmitResponse:
         raise HTTPException(
             422,
             {
-                "message": "Διόρθωσε τα σημειωμένα πεδία.",
+                "message": "Διορθώστε τα σημειωμένα πεδία.",
                 "errors": [error.model_dump() for error in check.errors],
             },
         )

@@ -54,6 +54,32 @@ def photo_bytes(size, orientation=None, mode="RGB"):
     return output.getvalue()
 
 
+# --- The page ---------------------------------------------------------------
+
+
+def test_page_and_its_font_are_served_locally(client):
+    page = client.get("/")
+    assert page.status_code == 200
+    assert "/static/fonts/InterVariable.woff2" in page.text
+    assert "https://" not in page.text and "http://" not in page.text  # nothing from other sites
+
+    font = client.get("/static/fonts/InterVariable.woff2")
+    assert font.status_code == 200
+    assert font.content[:4] == b"wOF2"
+
+
+def test_page_has_no_middle_dot():
+    # Style rule: commas or separate lines, never «·» (it is also the Greek ano teleia).
+    assert "·" not in (main.ROOT / "static" / "index.html").read_text(encoding="utf-8")
+
+
+def test_favicon_is_the_drawing_only(client):
+    favicon = client.get("/static/favicon.svg")
+    assert favicon.status_code == 200
+    assert "<path" in favicon.text
+    assert "metadata" not in favicon.text and "c2pa" not in favicon.text
+
+
 # --- Uploads ----------------------------------------------------------------
 
 
@@ -115,7 +141,7 @@ def test_provider_failure_gives_a_clear_message(client, monkeypatch):
     monkeypatch.setattr(llm, "call_gemini", failing_call_gemini)
     response = client.post("/api/extract", files=upload(("bill.pdf", FAKE_PDF)))
     assert response.status_code == 502
-    assert "δεν απάντησε" in response.json()["detail"]
+    assert response.json()["detail"] == main.PROVIDER_FAILED_MESSAGE
 
 
 def test_answer_cut_at_the_token_limit_is_an_error_not_a_half_form(client, monkeypatch, caplog):
