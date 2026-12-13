@@ -2,6 +2,7 @@
 every OpenRouter request goes to a fake server, and a request nobody planned fails the test."""
 
 import asyncio
+import io
 import json
 from datetime import date
 
@@ -10,12 +11,14 @@ import httpx2
 import pytest
 from fastapi.testclient import TestClient
 from google.genai import errors as genai_errors
+from PIL import Image
 
 from app import llm, main, pricing
 from app.prompt import SYSTEM_PROMPT, USER_TASK
+from test_api import make_pdf
 from test_validate import NRG  # the real Gemini answer for the nrg sample bill
 
-PDF = llm.BillFile(data=b"%PDF-1.4 fake bill", mime_type="application/pdf")
+PDF = llm.BillFile(data=make_pdf(2), mime_type="application/pdf")
 PHOTO = llm.BillFile(data=b"\x89PNG fake page", mime_type="image/png")
 FAKE_KEY = "test-key-not-real"
 
@@ -102,19 +105,29 @@ def test_request_pins_the_provider_and_refuses_data_collection():
     }
 
 
-def test_pdf_is_read_by_the_model_itself_never_by_paid_ocr():
-    body = llm.openrouter_request([PDF], "meta/muse-ember-1.1:free", "low", "meta", "deny")
-    part = body["messages"][1]["content"][0]
-    assert part["type"] == "file"
-    assert part["file"]["file_data"].startswith("data:application/pdf;base64,")
-    assert body["plugins"] == [{"id": "file-parser", "pdf": {"engine": "native"}}]
+def test_pdf_goes_as_one_picture_per_page_never_as_a_file(monkeypatch):
+    """OpenRouter takes files only from paid accounts (402, 13/12/2026): pictures work for free."""
+    fake = use(monkeypatch, FakeOpenRouter((200, answer())))
+    result = run(llm.call_openrouter([PDF, PHOTO]))
+    content = fake.body()["messages"][1]["content"]
+    assert [part["type"] for part in content] == ["image_url", "image_url", "image_url", "text"]  # 2 pages + photo
+    assert content[0]["image_url"]["url"].startswith("data:image/jpeg;base64,")
+    assert content[2]["image_url"]["url"].startswith("data:image/png;base64,")  # the photo as it came
+    assert "plugins" not in fake.body()
+    assert (result.settings["pictures_sent"], result.settings["pdf_sent_as"]) == (3, "pictures at 200 dpi")
 
 
-def test_pdf_to_a_model_that_cannot_read_pdf_is_refused_before_any_request(monkeypatch):
-    fake = use(monkeypatch, FakeOpenRouter())
-    with pytest.raises(llm.ExtractionError, match="cannot read a PDF"):
-        run(llm.call_openrouter([PDF], model="nvidia/nemotron-3.5-super-vl:free"))
-    assert fake.requests == []
+def test_pdf_pages_are_pictures_at_200_dpi_in_order():
+    pictures = llm.as_images([PDF])
+    assert len(pictures) == 2
+    with Image.open(io.BytesIO(pictures[0].data)) as page:
+        assert page.format == "JPEG"
+        assert page.size == (round(595 * 200 / 72), round(842 * 200 / 72))  # A4 at 200 dpi
+
+
+def test_a_pdf_is_never_put_in_the_request_as_it_is():
+    with pytest.raises(ValueError, match="as_images"):
+        llm.openrouter_request([PDF], "meta/muse-ember-1.1:free", "low", "meta", "deny")
 
 
 def test_missing_key_is_an_error_before_any_request(monkeypatch):
@@ -299,9 +312,9 @@ def test_api_reports_the_fallback_but_the_form_is_the_same(monkeypatch, tmp_path
 
 # --- Price ---------------------------------------------------------------------
 
-def test_free_model_costs_nothing_and_its_paid_twin_is_priced():
+def test_free_model_costs_nothing_and_the_paid_version_of_the_same_model_is_priced():
     fx = pricing.fallback_rate()
     free = pricing.cost_of("meta/muse-ember-1.1:free", 2100, 350, date(2026, 12, 13), fx)
     assert (free.usd, free.eur) == (0, 0)
-    paid = pricing.cost_of("meta/muse-ember", 2100, 350, date(2026, 12, 13), fx)
-    assert paid.usd == pytest.approx((2100 * 0.10 + 350 * 0.50) / 1_000_000)
+    paid = pricing.cost_of("nvidia/nemotron-3.5-super-vl", 2100, 350, date(2026, 12, 13), fx)
+    assert paid.usd == pytest.approx((2100 * 0.15 + 350 * 0.47) / 1_000_000)

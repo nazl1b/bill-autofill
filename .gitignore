@@ -15,3 +15,9 @@ data/
 .idea/
 Thumbs.db
 .DS_Store
+
+# Evaluation pictures made by scripts: rebuilt from the 3 PDFs (commands in the README).
+# Kept in git: the PDFs, the phone photos (no GPS: eval/add_phone_photos.py) and results/.
+eval/cases/*__synth_*
+eval/cases/*__injection_*
+eval/pilot/

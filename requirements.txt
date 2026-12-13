@@ -10,6 +10,10 @@ httpx==0.29.0
 # Image preprocessing (rotation from EXIF, downscaling phone photos)
 pillow==13.0.0
 
+# PDFs: page count (at most 5 pages per bill) and pages as pictures for OpenRouter,
+# which takes files only from paid accounts. The evaluation scripts use it too.
+pypdfium2==5.15.2
+
 # Loads API keys from a local .env file (never from code)
 python-dotenv==1.2.4
 

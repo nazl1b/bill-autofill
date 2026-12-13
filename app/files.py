@@ -4,16 +4,23 @@
 - Size limits protect the server and stay under the provider's request limit.
 - Photos are rotated upright (EXIF), shrunk, and re-saved as JPEG. Re-saving
   also drops the phone's EXIF metadata, which can include the GPS location.
-- PDFs are sent as they are: the model reads PDF pages directly.
+- PDFs are sent as they are to Gemini, which reads PDF pages directly
+  (OpenRouter gets pictures of the pages: app/llm.py).
+- At most MAX_PAGES pages per bill, PDF pages and photos together: a bill has
+  2-3 pages, and every page is more tokens, time and cost for every provider.
+  A PDF that does not open (broken, or locked with a password) is refused here,
+  with a clear message, instead of failing at the model.
 """
 
 import io
 
+import pypdfium2 as pdfium
 from PIL import Image, ImageOps
 
-from app.llm import BillFile
+from app.llm import PDFIUM_LOCK, BillFile
 
 MAX_FILES = 5
+MAX_PAGES = 5  # a photo is one page
 MAX_FILE_BYTES = 10 * 1024 * 1024
 # Gemini accepts up to 20 MB per request, but files travel base64-encoded,
 # which adds about a third. 14 MB of files stays safely under the limit.
@@ -62,6 +69,18 @@ def prepare_image(data: bytes, name: str) -> BillFile:
     return BillFile(data=output.getvalue(), mime_type="image/jpeg")
 
 
+def pdf_page_count(data: bytes, name: str) -> int:
+    try:
+        with PDFIUM_LOCK:
+            document = pdfium.PdfDocument(data)
+            try:
+                return len(document)
+            finally:
+                document.close()
+    except pdfium.PdfiumError as error:
+        raise UploadError(f"Το PDF «{name}» δεν ανοίγει (χαλασμένο ή κλειδωμένο με κωδικό).") from error
+
+
 def prepare_files(uploads: list[tuple[str, bytes]]) -> list[BillFile]:
     """Check (name, bytes) uploads and return files ready for the model.
 
@@ -73,6 +92,7 @@ def prepare_files(uploads: list[tuple[str, bytes]]) -> list[BillFile]:
         raise UploadError(f"Έως {MAX_FILES} αρχεία ανά λογαριασμό.")
 
     prepared = []
+    pages = 0
     for name, data in uploads:
         if len(data) > MAX_FILE_BYTES:
             raise UploadError(f"Το «{name}» είναι μεγαλύτερο από {MAX_FILE_BYTES // (1024 * 1024)} MB.")
@@ -80,9 +100,19 @@ def prepare_files(uploads: list[tuple[str, bytes]]) -> list[BillFile]:
         if mime_type is None:
             raise UploadError(f"Το «{name}» δεν είναι PDF, JPG ή PNG.")
         if mime_type == "application/pdf":
+            count = pdf_page_count(data, name)
+            if count > MAX_PAGES:
+                raise UploadError(
+                    f"Το PDF «{name}» έχει {count} σελίδες. Έως {MAX_PAGES} σελίδες ανά λογαριασμό: "
+                    "ανεβάστε μόνο τις σελίδες του λογαριασμού."
+                )
+            pages += count
             prepared.append(BillFile(data=data, mime_type=mime_type))
         else:
+            pages += 1
             prepared.append(prepare_image(data, name))
+        if pages > MAX_PAGES:
+            raise UploadError(f"Τα αρχεία έχουν μαζί πάνω από {MAX_PAGES} σελίδες. Έως {MAX_PAGES} σελίδες ανά λογαριασμό.")
 
     if sum(len(f.data) for f in prepared) > MAX_TOTAL_BYTES:
         raise UploadError(

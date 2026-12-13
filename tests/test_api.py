@@ -4,6 +4,7 @@ import io
 import json
 
 import httpx2  # the HTTP library google-genai uses: its timeouts are what we get
+import pypdfium2 as pdfium
 import pytest
 from fastapi.testclient import TestClient
 from google.genai import errors as genai_errors
@@ -14,7 +15,18 @@ from google.genai import types
 from app import files, llm, main
 from test_validate import NRG  # the real Gemini answer for the nrg sample bill
 
-FAKE_PDF = b"%PDF-1.4 fake bill"
+def make_pdf(pages: int = 1) -> bytes:
+    """A real (blank, A4) PDF: uploads are opened to count their pages."""
+    document = pdfium.PdfDocument.new()
+    for _ in range(pages):
+        document.new_page(595, 842)
+    output = io.BytesIO()
+    document.save(output)
+    document.close()
+    return output.getvalue()
+
+
+FAKE_PDF = make_pdf(1)  # blank: the model is a fake in these tests
 REAL_CALL_GEMINI = llm.call_gemini  # kept before the fixture replaces it
 
 
@@ -116,6 +128,43 @@ def test_too_many_files_are_rejected(client):
     )
     assert response.status_code == 400
     assert f"Έως {files.MAX_FILES} αρχεία" in response.json()["detail"]
+
+
+def test_pdf_with_more_than_5_pages_is_refused_with_a_clear_message(client):
+    response = client.post("/api/extract", files=upload(("bill.pdf", make_pdf(files.MAX_PAGES + 1))))
+    assert response.status_code == 400
+    assert response.json()["detail"] == (
+        f"Το PDF «bill.pdf» έχει {files.MAX_PAGES + 1} σελίδες. Έως {files.MAX_PAGES} σελίδες ανά λογαριασμό: "
+        "ανεβάστε μόνο τις σελίδες του λογαριασμού."
+    )
+
+
+def test_pdf_with_5_pages_is_accepted(client):
+    response = client.post("/api/extract", files=upload(("bill.pdf", make_pdf(files.MAX_PAGES))))
+    assert response.status_code == 200
+
+
+def test_pages_of_all_files_together_count(client):
+    """Two PDFs of 3 pages each: 6 pages, over the limit, though each PDF alone is fine."""
+    response = client.post("/api/extract", files=upload(("a.pdf", make_pdf(3)), ("b.pdf", make_pdf(3))))
+    assert response.status_code == 400
+    assert f"πάνω από {files.MAX_PAGES} σελίδες" in response.json()["detail"]
+
+
+def test_pdf_and_photos_count_one_page_per_photo(client):
+    photo = photo_bytes((400, 300))
+    response = client.post(
+        "/api/extract",
+        files=upload(("bill.pdf", make_pdf(4)), ("p5.png", photo), ("p6.png", photo)),
+    )
+    assert response.status_code == 400
+    assert "σελίδες" in response.json()["detail"]
+
+
+def test_broken_pdf_is_refused_before_the_model(client):
+    response = client.post("/api/extract", files=upload(("bill.pdf", b"%PDF-1.4 not really a pdf")))
+    assert response.status_code == 400
+    assert "δεν ανοίγει" in response.json()["detail"]
 
 
 def test_photo_is_turned_upright_shrunk_and_stripped_of_exif():

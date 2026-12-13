@@ -29,11 +29,13 @@ script can compare them without code changes:
 
 import asyncio
 import base64
+import io
 import json
 import logging
 import mimetypes
 import os
 import sys
+import threading
 import time
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -41,6 +43,7 @@ from pathlib import Path
 
 import httpx
 import httpx2  # the HTTP library google-genai uses: its timeouts are what Gemini raises
+import pypdfium2 as pdfium
 from google import genai
 from google.genai import errors, types
 
@@ -67,6 +70,10 @@ MAX_ATTEMPTS = 2  # the first call plus one retry
 RETRY_DELAY_SECONDS = 2.0
 
 ALLOWED_MIME_TYPES = {"application/pdf", "image/jpeg", "image/png"}
+
+# PDFium (the PDF library) must not be used by two threads at once. Uploads are
+# prepared in threads (app/files.py), so every use of it takes this lock.
+PDFIUM_LOCK = threading.Lock()
 
 
 class ExtractionError(Exception):
@@ -229,10 +236,13 @@ OPENROUTER_PROVIDER_OF = {
     "nvidia/nemotron-3.5-super-vl:free": "nvidia",
     "nvidia/nemotron-3.5-super-vl": "nvidia",
 }
-# Models that read a PDF themselves. Others would need the PDF turned into
-# images first: OpenRouter's default for them is a paid OCR service
-# (mistral-ocr, $2 per 1,000 pages), so we refuse instead of paying silently.
-OPENROUTER_PDF_MODELS = {"meta/muse-ember-1.1:free", "meta/muse-ember"}
+
+# PDFs go to OpenRouter as one picture per page. OpenRouter takes files only from
+# accounts with money in them, even for free models ("402: requires at least $0.50
+# in balance for files", 13/12/2026); pictures work on the free tier. Only the
+# format changes: the same pages, at about what a phone photo gives (200 dpi).
+PDF_RENDER_DPI = 200
+PDF_IMAGE_QUALITY = 90
 
 # Not 429: on the free tier that is our own per-minute or per-day limit, and a
 # retry seconds later would fail again and may use up the daily quota.
@@ -250,10 +260,36 @@ def _openrouter_schema() -> dict:
     return schema
 
 
+def pdf_to_images(data: bytes) -> list[BillFile]:
+    """Each page of the PDF as a JPEG picture at PDF_RENDER_DPI."""
+    pages = []
+    with PDFIUM_LOCK:
+        document = pdfium.PdfDocument(data)
+        try:
+            for index in range(len(document)):
+                page = document[index]
+                image = page.render(scale=PDF_RENDER_DPI / 72).to_pil().convert("RGB")
+                page.close()
+                output = io.BytesIO()
+                image.save(output, "JPEG", quality=PDF_IMAGE_QUALITY)
+                pages.append(BillFile(data=output.getvalue(), mime_type="image/jpeg"))
+        finally:
+            document.close()
+    return pages
+
+
+def as_images(files: list[BillFile]) -> list[BillFile]:
+    """The same files, with every PDF replaced by pictures of its pages, in order."""
+    images = []
+    for file in files:
+        images.extend(pdf_to_images(file.data) if file.mime_type == "application/pdf" else [file])
+    return images
+
+
 def _openrouter_part(file: BillFile) -> dict:
-    data_url = f"data:{file.mime_type};base64,{base64.b64encode(file.data).decode('ascii')}"
     if file.mime_type == "application/pdf":
-        return {"type": "file", "file": {"filename": "bill.pdf", "file_data": data_url}}
+        raise ValueError("PDFs go to OpenRouter as pictures: call as_images first.")
+    data_url = f"data:{file.mime_type};base64,{base64.b64encode(file.data).decode('ascii')}"
     return {"type": "image_url", "image_url": {"url": data_url}}
 
 
@@ -284,9 +320,6 @@ def openrouter_request(
     }
     if provider:
         body["provider"]["order"] = [provider]
-    if any(f.mime_type == "application/pdf" for f in files):
-        # The model reads the PDF itself; never the paid OCR that OpenRouter would pick by default.
-        body["plugins"] = [{"id": "file-parser", "pdf": {"engine": "native"}}]
     return body
 
 
@@ -327,17 +360,17 @@ async def call_openrouter(
     provider = os.getenv("OPENROUTER_PROVIDER") or OPENROUTER_PROVIDER_OF.get(model)
     data_collection = os.getenv("OPENROUTER_DATA_COLLECTION", "deny")
 
-    if any(f.mime_type == "application/pdf" for f in files) and model not in OPENROUTER_PDF_MODELS:
-        raise ExtractionError(f"{model} cannot read a PDF itself; send photos of the pages instead.")
     key = os.getenv("OPENROUTER_API_KEY")
     if not key:
         raise ExtractionError("OPENROUTER_API_KEY is not set.")
 
-    body = openrouter_request(files, model, reasoning_effort, provider, data_collection)
+    had_pdf = any(f.mime_type == "application/pdf" for f in files)
+    start = time.perf_counter()  # the conversion is part of what the user waits for
+    images = await asyncio.to_thread(as_images, files)  # CPU work: keep other requests moving
+    body = openrouter_request(images, model, reasoning_effort, provider, data_collection)
     # The key goes only in this header, to OpenRouter. X-Title is optional: the app's name on OpenRouter.
     headers = {"Authorization": f"Bearer {key}", "X-Title": "bill-autofill"}
 
-    start = time.perf_counter()
     attempts = 0
     retried_errors: list[int] = []
     async with _openrouter_client() as client:
@@ -381,6 +414,8 @@ async def call_openrouter(
             "provider": provider or "any",
             "served_by": data.get("provider") or "unknown",
             "data_collection": data_collection,
+            "pictures_sent": len(images),
+            "pdf_sent_as": f"pictures at {PDF_RENDER_DPI} dpi" if had_pdf else None,
         },
         latency_seconds=latency,
         attempts=attempts,
