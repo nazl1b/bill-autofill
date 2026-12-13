@@ -168,6 +168,26 @@ def normalize_supply_number(raw: str | None) -> tuple[str | None, str | None]:
     return formatted, None
 
 
+def supply_number_error(value: str) -> str | None:
+    """A reason to refuse a supply number the user submits, or None.
+
+    Fewer than 11 digits cannot be right: ΔΕΔΔΗΕ asks for "the first 11
+    digits". More than 12 is refused too: no supply number we know of is
+    longer (1 + 8 + 2 + 1, an unofficial structure: see README), so it is
+    almost surely another number (RF code, contract, meter). A letter is
+    always a misreading, e.g. the Greek "Ο" instead of a zero.
+    """
+    if re.search(r"[^0-9\s\-]", value):
+        return (
+            f"Ο αριθμός παροχής «{value}» έχει χαρακτήρες που δεν είναι ψηφία. "
+            "Επιτρέπονται μόνο ψηφία, κενά και παύλες."
+        )
+    count = len(re.sub(r"[^0-9]", "", value))
+    if count < min(_SUPPLY_NUMBER_LENGTHS) or count > max(_SUPPLY_NUMBER_LENGTHS):
+        return f"Ο αριθμός παροχής έχει {count} ψηφία· πρέπει να έχει 11 (ή 12)."
+    return None
+
+
 def supply_number_for_deddie(formatted: str | None, warning: str | None) -> str | None:
     """The first 11 digits without spaces ("10052741903"), as ΔΕΔΔΗΕ asks for them.
 
@@ -287,54 +307,71 @@ def build_form(extraction: BillExtraction) -> FormSuggestion:
 # ---------------------------------------------------------------------------
 
 
-def check_submitted_form(submitted: BillForm) -> SubmissionCheck:
-    """Normalize the submitted form and check it.
+def check_form_values(values: dict[str, str | None], *, require_all: bool) -> SubmissionCheck:
+    """Normalize the user's values and check them: one set of rules for the
+    submission and for the live check while the user types.
 
-    Only certain errors block the submission: an empty field, a postal code
-    that is not 5 digits, the characters < or >, or text longer than
-    MAX_FIELD_LENGTH. A supply number outside the expected structure is
-    accepted (the structure is an assumption) but recorded as unverified, and
+    Errors block the submission:
+    - an empty field (only when require_all: while typing, empty is not wrong yet);
+    - the characters < or >, or text longer than MAX_FIELD_LENGTH;
+    - a postal code that is not 5 digits;
+    - a supply number with fewer than 11 or more than 12 digits, or with letters.
+
+    A supply number with 11-12 digits but separators in unusual places is
+    accepted (the structure is an assumption) as a note, "unverified", and
     gets no ΔΕΔΔΗΕ number.
     """
     errors: list[FieldWarning] = []
     notes: list[FieldWarning] = []
 
-    values = {
-        name: fix_greek_lookalikes(value.strip())
-        for name, value in submitted.model_dump().items()
+    def error(field: str, message: str) -> None:
+        errors.append(FieldWarning(field=field, message=message))
+
+    cleaned = {
+        name: fix_greek_lookalikes((values.get(name) or "").strip())
+        for name in FormDraft.model_fields
     }
-    for name, value in values.items():
+    failed: set[str] = set()
+    for name, value in cleaned.items():
         if not value:
-            errors.append(FieldWarning(field=name, message="Το πεδίο είναι υποχρεωτικό."))
+            if require_all:
+                error(name, "Το πεδίο είναι υποχρεωτικό.")
+                failed.add(name)
         elif len(value) > MAX_FIELD_LENGTH:
-            errors.append(
-                FieldWarning(field=name, message=f"Έως {MAX_FIELD_LENGTH} χαρακτήρες.")
-            )
+            error(name, f"Έως {MAX_FIELD_LENGTH} χαρακτήρες.")
+            failed.add(name)
         elif _REFUSED_CHARACTERS & set(value):
-            errors.append(
-                FieldWarning(field=name, message="Οι χαρακτήρες < και > δεν επιτρέπονται.")
-            )
+            error(name, "Οι χαρακτήρες < και > δεν επιτρέπονται.")
+            failed.add(name)
 
-    postal_code, postal_code_warning = normalize_postal_code(values["postal_code"])
-    if postal_code_warning:
-        errors.append(FieldWarning(field="postal_code", message=postal_code_warning))
+    postal_code, postal_code_warning = normalize_postal_code(cleaned["postal_code"])
+    if postal_code_warning and "postal_code" not in failed:
+        error("postal_code", postal_code_warning)
 
-    supply_number, supply_number_warning = normalize_supply_number(values["supply_number"])
-    if supply_number_warning:
-        notes.append(
-            FieldWarning(field="supply_number", message="Μη επιβεβαιωμένος: " + supply_number_warning)
-        )
+    supply_number = cleaned["supply_number"] or None
+    deddie = None
+    if supply_number and "supply_number" not in failed:
+        refused = supply_number_error(supply_number)
+        if refused:
+            error("supply_number", refused)
+        else:
+            supply_number, structure_warning = normalize_supply_number(supply_number)
+            if structure_warning:
+                notes.append(
+                    FieldWarning(field="supply_number", message="Μη επιβεβαιωμένος: " + structure_warning)
+                )
+            deddie = supply_number_for_deddie(supply_number, structure_warning)
 
     form = FormDraft(
-        full_name=values["full_name"] or None,
-        address=values["address"] or None,
+        full_name=cleaned["full_name"] or None,
+        address=cleaned["address"] or None,
         postal_code=postal_code,
-        city=values["city"] or None,
+        city=cleaned["city"] or None,
         supply_number=supply_number,
     )
-    return SubmissionCheck(
-        form=form,
-        supply_number_deddie=supply_number_for_deddie(supply_number, supply_number_warning),
-        errors=errors,
-        notes=notes,
-    )
+    return SubmissionCheck(form=form, supply_number_deddie=deddie, errors=errors, notes=notes)
+
+
+def check_submitted_form(submitted: BillForm) -> SubmissionCheck:
+    """Check the submitted form: every field is required."""
+    return check_form_values(submitted.model_dump(), require_all=True)

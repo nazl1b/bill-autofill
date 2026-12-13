@@ -412,11 +412,18 @@ function fieldBox(name) {
   return document.querySelector(`.field[data-field="${name}"]`);
 }
 
-function addFieldMessage(name, kind, text) {
+function updateFieldState(name) {
   const box = fieldBox(name);
-  box.querySelector(".messages").append(el("p", `msg ${kind}`, text));
-  if (kind === "warning") box.classList.add("has-warning");
-  if (kind === "error") box.classList.add("has-error");
+  box.classList.toggle("has-error", Boolean(box.querySelector(".msg.error")));
+  box.classList.toggle("has-warning", Boolean(box.querySelector(".msg.warning")));
+}
+
+// live: the message comes from checking what the user typed (not from the reading).
+function addFieldMessage(name, kind, text, live = false) {
+  const messages = fieldBox(name).querySelector(".messages");
+  const node = el("p", live ? `msg ${kind} live` : `msg ${kind}`, text);
+  messages.insertBefore(node, messages.querySelector(".msg.source"));  // the source line stays last
+  updateFieldState(name);
 }
 
 function addSource(name, label, printed) {
@@ -432,12 +439,63 @@ function addSource(name, label, printed) {
 function clearFieldMessages(kinds) {
   for (const name of FIELDS) {
     const box = fieldBox(name);
-    for (const kind of kinds) {
-      box.querySelectorAll(`.msg.${kind}`).forEach((node) => node.remove());
-      if (kind === "warning") box.classList.remove("has-warning");
-      if (kind === "error") box.classList.remove("has-error");
-    }
+    for (const kind of kinds) box.querySelectorAll(`.msg.${kind}`).forEach((node) => node.remove());
+    updateFieldState(name);
   }
+}
+
+// --- Live check, before submitting ------------------------------------------
+// The rules live on the server only (/api/check runs the submission's checks
+// without storing anything), so the page and the submission never disagree.
+
+const FORMAT_FIELDS = ["postal_code", "supply_number"];  // the reading's warning is about the value itself
+const liveChecks = {};  // field -> number of its latest check; older answers are ignored
+
+function cancelLiveChecks() {
+  for (const name of FIELDS) liveChecks[name] = (liveChecks[name] || 0) + 1;
+}
+
+async function liveCheck(name) {
+  const number = (liveChecks[name] || 0) + 1;
+  liveChecks[name] = number;
+  let data;
+  try {
+    const response = await fetch("/api/check", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ [name]: $(name).value }),
+    });
+    if (!response.ok) return;
+    data = await response.json();
+  } catch {
+    return;  // no message is better than a wrong one: the submission checks again
+  }
+  if (liveChecks[name] !== number) return;
+  fieldBox(name).querySelectorAll(".msg.live, .msg.error").forEach((node) => node.remove());
+  data.errors.filter((e) => e.field === name).forEach((e) => addFieldMessage(name, "error", e.message, true));
+  data.notes.filter((n) => n.field === name).forEach((n) => addFieldMessage(name, "warning", n.message, true));
+  updateFieldState(name);
+}
+
+function onFieldChanged(name) {
+  if (FORMAT_FIELDS.includes(name)) {
+    // The value the reading warned about is gone: the live check speaks for the new one.
+    fieldBox(name).querySelectorAll(".msg.warning:not(.live)").forEach((node) => node.remove());
+  }
+  liveCheck(name);
+}
+
+for (const name of FIELDS) {
+  const input = $(name);
+  let timer = null;
+  // On leaving the field: not on every key, so "too few digits" does not appear while still typing.
+  input.addEventListener("change", () => onFieldChanged(name));
+  // Once a message is shown, check on every key, so it goes away as soon as it is fixed.
+  input.addEventListener("input", () => {
+    if (!fieldBox(name).querySelector(".msg.live, .msg.error")) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => onFieldChanged(name), 300);
+  });
 }
 
 // --- Reading the bill ------------------------------------------------------
@@ -471,6 +529,7 @@ async function startReading() {
   const id = ++state.requestId;
   state.controller = new AbortController();
   state.extraction = null;
+  cancelLiveChecks();
   hideBanner($("form-message"));
   hideBanner($("upload-error"));
   clearFieldMessages(["warning", "error", "source"]);
@@ -622,6 +681,7 @@ $("bill-form").addEventListener("submit", async (event) => {
 
 $("reset-button").addEventListener("click", () => {
   state.requestId++;  // an answer still on its way is ignored
+  cancelLiveChecks();
   if (state.controller) state.controller.abort();
   setBusy(false);
   setFiles([]);

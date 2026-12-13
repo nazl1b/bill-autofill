@@ -84,6 +84,11 @@ class SubmitRequest(BaseModel):
     suggested: validate.FormDraft | None = None
 
 
+class CheckResponse(BaseModel):
+    errors: list[validate.FieldWarning]  # would block the submission
+    notes: list[validate.FieldWarning]  # accepted, e.g. an unverified supply number
+
+
 class SubmitResponse(BaseModel):
     submission_id: str
     form: validate.FormDraft
@@ -150,6 +155,18 @@ async def extract(files: list[UploadFile] = File(...)) -> ExtractResponse:
             thinking_tokens=result.thinking_tokens,
         ),
     )
+
+
+@app.post("/api/check", response_model=CheckResponse)
+async def check(form: validate.FormDraft) -> CheckResponse:
+    """Check the values typed so far with the submission's rules; store nothing.
+
+    The page calls it when the user leaves a field, so warnings appear before
+    submitting. Empty fields are not errors here: the user may not have filled
+    them yet. Nothing is logged: the values are personal data.
+    """
+    result = validate.check_form_values(form.model_dump(), require_all=False)
+    return CheckResponse(errors=result.errors, notes=result.notes)
 
 
 @app.post("/api/submit", response_model=SubmitResponse)

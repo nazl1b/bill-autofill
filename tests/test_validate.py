@@ -14,6 +14,7 @@ from app.validate import (
     MAX_FIELD_LENGTH,
     build_form,
     check_address_split,
+    check_form_values,
     check_submitted_form,
     comparable,
     fix_greek_lookalikes,
@@ -217,11 +218,61 @@ def test_submitted_blank_field_blocks():
     assert [e.field for e in check_submitted_form(submitted(city="   ")).errors] == ["city"]
 
 
-def test_submitted_unusual_supply_number_is_accepted_as_unverified():
-    check = check_submitted_form(submitted(supply_number="1234567890"))
+@pytest.mark.parametrize(
+    "number",
+    [
+        "1 0052741-03 6",  # 11 digits, but a meter digit lost: the separators show it
+        "1072-1483709",  # 11 digits, separators in unusual places
+    ],
+)
+def test_submitted_unusual_supply_number_is_accepted_as_unverified(number):
+    check = check_submitted_form(submitted(supply_number=number))
     assert check.errors == []
     assert [n.field for n in check.notes] == ["supply_number"]
+    assert check.form.supply_number == number
     assert check.supply_number_deddie is None
+
+
+@pytest.mark.parametrize(
+    "number, reason",
+    [
+        ("1234567890", "10 ψηφία"),  # too few: ΔΕΔΔΗΕ needs 11
+        ("1 00527419-03 67", "13 ψηφία"),  # too many
+        ("1-07214837-Ο9", "δεν είναι ψηφία"),  # Greek omicron instead of a zero
+    ],
+)
+def test_submitted_impossible_supply_number_blocks(number, reason):
+    check = check_submitted_form(submitted(supply_number=number))
+    assert [e.field for e in check.errors] == ["supply_number"]
+    assert reason in check.errors[0].message
+    assert check.notes == []
+    assert check.supply_number_deddie is None
+
+
+def test_submitted_supply_number_typed_without_separators_is_formatted():
+    check = check_submitted_form(submitted(supply_number="100527419036"))
+    assert check.errors == [] and check.notes == []
+    assert check.form.supply_number == "1 00527419-03 6"
+    assert check.supply_number_deddie == "10052741903"
+
+
+# --- The live check while typing (same rules, empty is allowed) -------------
+
+
+def test_live_check_allows_empty_fields():
+    check = check_form_values({}, require_all=False)
+    assert check.errors == [] and check.notes == []
+
+
+def test_live_check_reports_only_the_fields_given():
+    check = check_form_values({"postal_code": "1356"}, require_all=False)
+    assert [e.field for e in check.errors] == ["postal_code"]
+
+
+def test_live_check_uses_the_submission_rules():
+    values = {"supply_number": "1234567890", "city": "<ΑΘΗΝΑ>"}
+    live = check_form_values(values, require_all=False)
+    assert sorted(e.field for e in live.errors) == ["city", "supply_number"]
 
 
 # --- Edge cases -------------------------------------------------------------

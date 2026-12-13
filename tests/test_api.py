@@ -220,7 +220,32 @@ def test_submit_with_invalid_postal_code_is_refused(client):
 
 
 def test_submit_with_unusual_supply_number_is_accepted_as_unverified(client):
-    response = client.post("/api/submit", json={"form": SUGGESTED | {"supply_number": "1234567890"}})
+    response = client.post("/api/submit", json={"form": SUGGESTED | {"supply_number": "1 0052741-03 6"}})
     assert response.status_code == 200
     assert response.json()["supply_number_deddie"] is None
     assert [n["field"] for n in response.json()["notes"]] == ["supply_number"]
+
+
+def test_submit_with_too_few_supply_number_digits_is_refused(client):
+    response = client.post("/api/submit", json={"form": SUGGESTED | {"supply_number": "1234567890"}})
+    assert response.status_code == 422
+    assert response.json()["detail"]["errors"][0]["field"] == "supply_number"
+    assert not main.SUBMISSIONS_FILE.exists()
+
+
+# --- Live check (before submitting) ----------------------------------------
+
+
+def test_check_reports_errors_and_notes_and_stores_nothing(client):
+    response = client.post(
+        "/api/check", json={"postal_code": "1356", "supply_number": "1 0052741-03 6"}
+    )
+    assert response.status_code == 200
+    assert [e["field"] for e in response.json()["errors"]] == ["postal_code"]
+    assert [n["field"] for n in response.json()["notes"]] == ["supply_number"]
+    assert not main.SUBMISSIONS_FILE.exists()
+
+
+def test_check_does_not_flag_fields_not_filled_yet(client):
+    response = client.post("/api/check", json={"full_name": "ΚΑΡΑΓΙΑΝΝΗ ΜΑΡΙΑ"})
+    assert response.json() == {"errors": [], "notes": []}
