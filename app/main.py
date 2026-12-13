@@ -17,7 +17,6 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from google.genai import errors as genai_errors
 from pydantic import BaseModel
 
 load_dotenv()  # before anything reads the settings; variables already set take priority
@@ -41,6 +40,8 @@ logger = logging.getLogger("bill_autofill")
 
 if not os.getenv("GEMINI_API_KEY"):
     logger.warning("GEMINI_API_KEY is not set: extraction will fail. See .env.example.")
+# Fails at start-up on an unknown provider name, instead of at the first upload.
+logger.info("providers: %s", " -> ".join(llm.provider_chain()))
 
 app = FastAPI(
     title="Bill autofill",
@@ -67,6 +68,9 @@ class Metrics(BaseModel):
     input_tokens: int
     output_tokens: int
     thinking_tokens: int
+    # Set when the main provider failed and the fallback answered (the page does not show it).
+    fallback_from: str | None = None
+    fallback_reason: str | None = None
 
 
 class ExtractResponse(BaseModel):
@@ -127,19 +131,19 @@ async def extract(files: list[UploadFile] = File(...)) -> ExtractResponse:
         raise HTTPException(400, str(error)) from error
 
     try:
-        result = await llm.call_gemini(bill_files)
-    except genai_errors.APIError as error:
-        logger.warning("extract failed: provider error %s", error.code)
-        raise HTTPException(502, PROVIDER_FAILED_MESSAGE) from error
-    except Exception as error:  # timeout, connection or unusable answer
-        logger.warning("extract failed: %s", type(error).__name__)
+        # The main provider, then the fallback if one is set (llm.extract).
+        result = await llm.extract(bill_files)
+    except Exception as error:  # provider error, timeout, connection or unusable answer
+        code = getattr(error, "code", None)
+        logger.warning("extract failed: %s%s", type(error).__name__, f" {code}" if code else "")
         raise HTTPException(502, PROVIDER_FAILED_MESSAGE) from error
 
     suggestion = validate.build_form(result.fields)
     logger.info(
-        "extract ok model=%s latency=%.2fs attempts=%d in=%d out=%d warnings=%d",
+        "extract ok model=%s latency=%.2fs attempts=%d in=%d out=%d warnings=%d fallback=%s",
         result.model, result.latency_seconds, result.attempts,
         result.input_tokens, result.output_tokens, len(suggestion.warnings),
+        result.fallback_reason or "-",
     )
     return ExtractResponse(
         extraction_id=str(uuid.uuid4()),
@@ -156,6 +160,8 @@ async def extract(files: list[UploadFile] = File(...)) -> ExtractResponse:
             input_tokens=result.input_tokens,
             output_tokens=result.output_tokens,
             thinking_tokens=result.thinking_tokens,
+            fallback_from=result.fallback_from,
+            fallback_reason=result.fallback_reason,
         ),
     )
 

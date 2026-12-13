@@ -34,6 +34,8 @@ def client(monkeypatch, tmp_path):
 
     monkeypatch.setattr(llm, "call_gemini", fake_call_gemini)
     monkeypatch.setattr(main, "SUBMISSIONS_FILE", tmp_path / "submissions.jsonl")
+    # Gemini only, whatever .env says: a failure test must never reach a real fallback.
+    monkeypatch.delenv("LLM_FALLBACK", raising=False)
     return TestClient(main.app)
 
 

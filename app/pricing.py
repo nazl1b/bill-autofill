@@ -4,9 +4,10 @@
     cost_eur = cost_usd / usd_per_eur
 
 Prices are USD per million tokens from each provider's public price list, with
-the page and the day it was read. Output tokens include thinking tokens: both
-providers bill thinking as output, and llm.ExtractionResult.output_tokens
-already counts them.
+the page and the day it was read. Output tokens include thinking tokens: every
+provider here bills thinking as output, and llm.ExtractionResult.output_tokens
+already counts them. Free OpenRouter models cost $0; their paid twins are
+listed next to them for the production comparison.
 
 The euro rate is the European Central Bank's reference rate (1 EUR = X USD).
 If the ECB cannot be reached, a fixed rate is used and the result says so
@@ -25,6 +26,14 @@ GEMINI_SOURCE = "https://ai.google.dev/gemini-api/docs/pricing"
 GEMINI_CHECKED_ON = date(2026, 12, 11)
 CLAUDE_SOURCE = "https://platform.claude.com/docs/en/about-claude/pricing"
 CLAUDE_CHECKED_ON = date(2026, 12, 13)
+# OpenRouter's public model list: pricing.prompt / pricing.completion are USD per token.
+OPENROUTER_SOURCE = "https://openrouter.ai/api/v1/models"
+OPENROUTER_CHECKED_ON = date(2026, 12, 13)
+OPENROUTER_FREE_NOTE = (
+    "Free (:free) endpoint: 20 requests/min and 50/day without bought credits; "
+    "free providers may store or train on what they get, so demo bills only. "
+    "Its paid twin is listed too, to show what production would cost."
+)
 
 ECB_DAILY_URL = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml"
 # Used only when the ECB cannot be reached; the ECB rate of the day it was read.
@@ -99,6 +108,32 @@ PRICES: dict[str, ModelPricing] = {
         source=CLAUDE_SOURCE,
         checked_on=CLAUDE_CHECKED_ON,
         note="Prompts over 100,000 input tokens pay the higher price for the whole request.",
+    ),
+    "meta/muse-ember-1.1:free": ModelPricing(
+        provider="openrouter",
+        prices=(Price(0.0, 0.0),),
+        source=OPENROUTER_SOURCE,
+        checked_on=OPENROUTER_CHECKED_ON,
+        note=OPENROUTER_FREE_NOTE,
+    ),
+    "meta/muse-ember": ModelPricing(
+        provider="openrouter",
+        prices=(Price(0.10, 0.50),),  # 0.0000001 / 0.0000005 USD per token
+        source=OPENROUTER_SOURCE,
+        checked_on=OPENROUTER_CHECKED_ON,
+    ),
+    "nvidia/nemotron-3.5-super-vl:free": ModelPricing(
+        provider="openrouter",
+        prices=(Price(0.0, 0.0),),
+        source=OPENROUTER_SOURCE,
+        checked_on=OPENROUTER_CHECKED_ON,
+        note=OPENROUTER_FREE_NOTE,
+    ),
+    "nvidia/nemotron-3.5-super-vl": ModelPricing(
+        provider="openrouter",
+        prices=(Price(0.15, 0.47),),  # 0.00000015 / 0.00000047 USD per token
+        source=OPENROUTER_SOURCE,
+        checked_on=OPENROUTER_CHECKED_ON,
     ),
 }
 

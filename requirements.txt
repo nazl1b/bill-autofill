@@ -3,8 +3,9 @@ fastapi==0.167.0
 uvicorn[standard]==0.56.0
 python-multipart==0.0.34
 
-# LLM provider SDKs
+# LLM providers: Gemini through its SDK, OpenRouter through plain HTTP (httpx)
 google-genai==3.9.0
+httpx==0.29.0
 
 # Image preprocessing (rotation from EXIF, downscaling phone photos)
 pillow==13.0.0
@@ -12,6 +13,5 @@ pillow==13.0.0
 # Loads API keys from a local .env file (never from code)
 python-dotenv==1.2.4
 
-# Tests (httpx is needed by FastAPI's TestClient)
+# Tests (FastAPI's TestClient also uses httpx, pinned above)
 pytest==9.2.0
-httpx==0.29.0
