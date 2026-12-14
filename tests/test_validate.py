@@ -297,6 +297,20 @@ def test_not_an_electricity_bill_is_flagged():
     assert "document" in warned_fields(suggestion)
 
 
+def test_supply_number_of_another_document_is_never_filled_in():
+    # E.g. a water bill: it has its own supply number, in a format that would pass our checks.
+    suggestion = build_form(DEI.model_copy(update={"is_electricity_bill": False}))
+    assert suggestion.form.supply_number is None
+    assert suggestion.supply_number_deddie is None
+    assert warned_fields(suggestion).count("supply_number") == 1
+    # Name and address are filled in as usual.
+    electricity = build_form(DEI).form
+    assert suggestion.form.full_name == electricity.full_name
+    assert (suggestion.form.address, suggestion.form.postal_code, suggestion.form.city) == (
+        electricity.address, electricity.postal_code, electricity.city
+    )
+
+
 def test_missing_name_is_flagged():
     suggestion = build_form(DEI.model_copy(update={"full_name": None}))
     assert warned_fields(suggestion) == ["full_name"]

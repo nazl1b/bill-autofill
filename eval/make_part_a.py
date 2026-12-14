@@ -57,6 +57,15 @@ def _runs_summary(runs: list[dict]) -> dict:
     }
 
 
+def _input_note(record: dict) -> str | None:
+    """Says so when the model did not get the PDF itself but pictures of its pages."""
+    settings = record.get("settings") or {}
+    if not settings.get("pdf_sent_as"):
+        return None
+    return (f"The model did not read the PDF file itself: its {settings['pictures_sent']} page(s) "
+            f"were sent as {settings['pdf_sent_as']}. The input tokens are those of the pictures.")
+
+
 def _cost(record: dict, fx: pricing.FxRate) -> dict:
     model = priced_model(record["model"])
     measured_on = datetime.fromisoformat(record["run_at"]).date()
@@ -100,6 +109,9 @@ def bill_entry(bill: str, expected: dict, records: list[dict], model: str, fx: p
         "cost": _cost(first, fx),
         "all_runs": _runs_summary(runs),
     }
+    note = _input_note(first)
+    if note:
+        entry["input_note"] = note
     return entry
 
 
@@ -114,7 +126,7 @@ def build_part_a(records: list[dict], expected: dict, model: str, fx: pricing.Fx
         rows = [bill_entry(b, expected, records, other, fx) for b in bills]
         comparison[other] = [
             {k: row.get(k) for k in ("bill", "all_correct", "matches_expected", "latency_seconds",
-                                     "input_tokens", "output_tokens", "missing")}
+                                     "input_tokens", "output_tokens", "input_note", "missing")}
             | ({"cost_eur": row["cost"]["cost_eur"], "priced_as": row["cost"]["model"]} if "cost" in row else {})
             | {"all_runs": row["all_runs"]}
             for row in rows

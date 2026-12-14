@@ -18,6 +18,8 @@ Rules (PLAN.md, section 5, "Μέτρηση στα δωρεάν όρια"):
   happened; temporary failures (timeout, 5xx) are tried again later, on purpose.
 - A 429 stops that model for the day: the quota is used up. The batch continues tomorrow
   from where it stopped, because every call is written to the results file at once.
+- 3 temporary failures in a row stop that model for this run (14/12: Gemini flash answered
+  503/504 sixteen times out of sixteen, and the whole day's quota went on it).
 - 15 seconds' pause after every call (5 calls per minute is Gemini's free limit).
 - Each PDF runs once per day (three timings on three days); a PDF that failed is tried
   again the same day (at most 2 extra calls), so results/part_a.json has all three bills.
@@ -53,6 +55,9 @@ RESULTS_FILE = ROOT / "results" / "eval_runs.jsonl"
 PAUSE_SECONDS = 15.0
 PDF_RETRIES_PER_DAY = 2  # extra calls for PDFs that failed today
 MAX_ATTEMPTS_PER_CASE = 2  # a case that failed twice (timeout, 5xx) is not tried again
+# This many temporary failures in a row and the model is left alone until the next run:
+# the provider is down or overloaded, and every further try only uses up the day's quota.
+MAX_FAILURES_IN_A_ROW = 3
 CASE_SUFFIXES = {".pdf", ".jpg", ".jpeg", ".png"}
 
 DEFAULT_BUDGET = {"gemini": 16, "openrouter": 19}
@@ -236,11 +241,10 @@ def next_case(cases: list[Case], records: list[dict], target: Target, today: dat
         if case.case_id not in today_by_case:
             return case
     pdf_retries_today = sum(len(today_by_case[c.case_id]) - 1 for c in pdfs if c.case_id in today_by_case)
-    for case in pdfs:
-        runs = today_by_case.get(case.case_id, [])
-        if pdf_retries_today < PDF_RETRIES_PER_DAY and not any(r["status"] == "ok" for r in runs) \
-                and all(r["status"] == TRANSIENT for r in runs):
-            return case
+    failed = [c for c in pdfs if all(r["status"] == TRANSIENT for r in today_by_case.get(c.case_id, []))]
+    if failed and pdf_retries_today < PDF_RETRIES_PER_DAY:
+        # The one tried the fewest times: the extra calls are shared, not spent on one bill.
+        return min(failed, key=lambda c: len(today_by_case[c.case_id]))
 
     attempts = Counter(r["case"] for r in tried)
     done = {r["case"] for r in tried if r["status"] in FINAL_STATUSES}
@@ -380,6 +384,7 @@ async def run_batch(
     new: list[dict] = []
     active = list(targets)
     first_call = True
+    failures_in_a_row: Counter = Counter()  # per target, in this run
     while active:
         for target in list(active):
             today = quota_day(clock())
@@ -407,6 +412,10 @@ async def run_batch(
                 out(_line(record))
                 if record["status"] == "rate_limited":
                     out(f"-- {target.label}: 429, σταματά για σήμερα")
+                    active.remove(target)
+                failures_in_a_row[target] = failures_in_a_row[target] + 1 if record["status"] == TRANSIENT else 0
+                if failures_in_a_row[target] >= MAX_FAILURES_IN_A_ROW:
+                    out(f"-- {target.label}: {MAX_FAILURES_IN_A_ROW} αποτυχίες στη σειρά, σταματά. Δοκιμάστε αργότερα.")
                     active.remove(target)
             records.append(record)
             new.append(record)

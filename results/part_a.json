@@ -1,0 +1,347 @@
+{
+  "generated_at": "2026-12-14T15:37:32+00:00",
+  "model": "meta/muse-ember-1.1:free",
+  "how_measured": "One call per bill and run, no retries, no fallback; free tiers (Gemini free, OpenRouter :free). Time is what the call took, so it includes the free tier's queues. Each PDF ran once a day.",
+  "cost_formula": "cost_usd = (input_tokens × input_price + output_tokens × output_price) / 1,000,000; cost_eur = cost_usd / ECB rate (1 EUR = X USD)",
+  "fx": {
+    "usd_per_eur": 1.0754,
+    "date": "2026-12-14",
+    "source": "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml",
+    "is_fallback": false
+  },
+  "bills": [
+    {
+      "bill": "logariasmos_1.pdf",
+      "provider_of_bill": "ΔΕΗ",
+      "model": "meta/muse-ember-1.1:free",
+      "measured_at": "2026-12-14T14:43:09+00:00",
+      "fields": {
+        "full_name": "ΠΑΠΑΔΑΚΗΣ ΝΙΚΟΛΑΟΣ",
+        "address": "ΛΕΥΚΑΔΟΣ 27",
+        "postal_code": "11362",
+        "city": "ΑΘΗΝΑ",
+        "supply_number": "1 00527419-03 6"
+      },
+      "matches_expected": {
+        "full_name": "correct",
+        "address": "correct",
+        "postal_code": "correct",
+        "city": "correct",
+        "supply_number": "correct"
+      },
+      "all_correct": true,
+      "warnings_on": [],
+      "latency_seconds": 5.95,
+      "input_tokens": 9798,
+      "output_tokens": 478,
+      "thinking_tokens": 289,
+      "cost": {
+        "model": "meta/muse-ember-1.1:free",
+        "priced_on": "2026-12-14",
+        "input_tokens": 9798,
+        "output_tokens": 478,
+        "usd_per_million_input": 0.0,
+        "usd_per_million_output": 0.0,
+        "cost_usd": 0.0,
+        "cost_eur": 0.0,
+        "usd_per_eur": 1.0754,
+        "fx_date": "2026-12-14",
+        "fx_source": "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml",
+        "fx_is_fallback": false,
+        "price_source": "https://openrouter.ai/api/v1/models",
+        "price_checked_on": "2026-12-13",
+        "formula": "(9,798 × $0 + 478 × $0) / 1,000,000 = $0.000000; $0.000000 / 1.0754 USD per EUR = €0.000000",
+        "billed": false,
+        "note": "Free model with no paid version of the same model on OpenRouter: $0 here, and no production price to show."
+      },
+      "all_runs": {
+        "calls": 1,
+        "answers": 1,
+        "fully_correct": 1,
+        "latency_median_seconds": 5.95,
+        "latency_max_seconds": 5.95,
+        "failures": {},
+        "rate_limited": 0,
+        "days": [
+          "2026-12-14"
+        ]
+      },
+      "input_note": "The model did not read the PDF file itself: its 2 page(s) were sent as pictures at 200 dpi. The input tokens are those of the pictures."
+    },
+    {
+      "bill": "logariasmos_2.pdf",
+      "provider_of_bill": "nrg",
+      "model": "meta/muse-ember-1.1:free",
+      "measured_at": "2026-12-14T14:44:45+00:00",
+      "fields": {
+        "full_name": "ΚΑΡΑΓΙΑΝΝΗ ΜΑΡΙΑ",
+        "address": "ΣΜΥΡΝΗΣ 22",
+        "postal_code": "13561",
+        "city": "ΑΓ.ΑΝΑΡΓΥΡΟΙ",
+        "supply_number": "1 07214837-09"
+      },
+      "matches_expected": {
+        "full_name": "correct",
+        "address": "correct",
+        "postal_code": "correct",
+        "city": "correct",
+        "supply_number": "correct"
+      },
+      "all_correct": true,
+      "warnings_on": [
+        "address"
+      ],
+      "latency_seconds": 6.09,
+      "input_tokens": 9692,
+      "output_tokens": 597,
+      "thinking_tokens": 395,
+      "cost": {
+        "model": "meta/muse-ember-1.1:free",
+        "priced_on": "2026-12-14",
+        "input_tokens": 9692,
+        "output_tokens": 597,
+        "usd_per_million_input": 0.0,
+        "usd_per_million_output": 0.0,
+        "cost_usd": 0.0,
+        "cost_eur": 0.0,
+        "usd_per_eur": 1.0754,
+        "fx_date": "2026-12-14",
+        "fx_source": "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml",
+        "fx_is_fallback": false,
+        "price_source": "https://openrouter.ai/api/v1/models",
+        "price_checked_on": "2026-12-13",
+        "formula": "(9,692 × $0 + 597 × $0) / 1,000,000 = $0.000000; $0.000000 / 1.0754 USD per EUR = €0.000000",
+        "billed": false,
+        "note": "Free model with no paid version of the same model on OpenRouter: $0 here, and no production price to show."
+      },
+      "all_runs": {
+        "calls": 1,
+        "answers": 1,
+        "fully_correct": 1,
+        "latency_median_seconds": 6.09,
+        "latency_max_seconds": 6.09,
+        "failures": {},
+        "rate_limited": 0,
+        "days": [
+          "2026-12-14"
+        ]
+      },
+      "input_note": "The model did not read the PDF file itself: its 2 page(s) were sent as pictures at 200 dpi. The input tokens are those of the pictures."
+    },
+    {
+      "bill": "logariasmos_3.pdf",
+      "provider_of_bill": "Protergia",
+      "model": "meta/muse-ember-1.1:free",
+      "measured_at": "2026-12-14T14:46:22+00:00",
+      "fields": {
+        "full_name": "ΓΕΩΡΓΙΑΔΗΣ ΑΝΔΡΕΑΣ-ΚΩΝΣΤΑΝΤΙΝΟΣ",
+        "address": "ΜΑΚΕΔΟΝΙΑΣ 41",
+        "postal_code": "55134",
+        "city": "ΘΕΣΣΑΛΟΝΙΚΗΣ",
+        "supply_number": "2 21849307-02 5"
+      },
+      "matches_expected": {
+        "full_name": "correct",
+        "address": "correct",
+        "postal_code": "correct",
+        "city": "correct",
+        "supply_number": "correct"
+      },
+      "all_correct": true,
+      "warnings_on": [],
+      "latency_seconds": 6.36,
+      "input_tokens": 13722,
+      "output_tokens": 552,
+      "thinking_tokens": 336,
+      "cost": {
+        "model": "meta/muse-ember-1.1:free",
+        "priced_on": "2026-12-14",
+        "input_tokens": 13722,
+        "output_tokens": 552,
+        "usd_per_million_input": 0.0,
+        "usd_per_million_output": 0.0,
+        "cost_usd": 0.0,
+        "cost_eur": 0.0,
+        "usd_per_eur": 1.0754,
+        "fx_date": "2026-12-14",
+        "fx_source": "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml",
+        "fx_is_fallback": false,
+        "price_source": "https://openrouter.ai/api/v1/models",
+        "price_checked_on": "2026-12-13",
+        "formula": "(13,722 × $0 + 552 × $0) / 1,000,000 = $0.000000; $0.000000 / 1.0754 USD per EUR = €0.000000",
+        "billed": false,
+        "note": "Free model with no paid version of the same model on OpenRouter: $0 here, and no production price to show."
+      },
+      "all_runs": {
+        "calls": 1,
+        "answers": 1,
+        "fully_correct": 1,
+        "latency_median_seconds": 6.36,
+        "latency_max_seconds": 6.36,
+        "failures": {},
+        "rate_limited": 0,
+        "days": [
+          "2026-12-14"
+        ]
+      },
+      "input_note": "The model did not read the PDF file itself: its 3 page(s) were sent as pictures at 200 dpi. The input tokens are those of the pictures."
+    }
+  ],
+  "comparison": {
+    "gemini-3.8-flash": [
+      {
+        "bill": "logariasmos_1.pdf",
+        "all_correct": null,
+        "matches_expected": null,
+        "latency_seconds": null,
+        "input_tokens": null,
+        "output_tokens": null,
+        "input_note": null,
+        "missing": "No successful answer yet: run python -m eval.run_eval --cases logariasmos_1.pdf",
+        "all_runs": {
+          "calls": 3,
+          "answers": 0,
+          "fully_correct": 0,
+          "latency_median_seconds": null,
+          "latency_max_seconds": null,
+          "failures": {
+            "504": 2,
+            "timeout": 1
+          },
+          "rate_limited": 0,
+          "days": [
+            "2026-12-14"
+          ]
+        }
+      },
+      {
+        "bill": "logariasmos_2.pdf",
+        "all_correct": null,
+        "matches_expected": null,
+        "latency_seconds": null,
+        "input_tokens": null,
+        "output_tokens": null,
+        "input_note": null,
+        "missing": "No successful answer yet: run python -m eval.run_eval --cases logariasmos_2.pdf",
+        "all_runs": {
+          "calls": 1,
+          "answers": 0,
+          "fully_correct": 0,
+          "latency_median_seconds": null,
+          "latency_max_seconds": null,
+          "failures": {
+            "504": 1
+          },
+          "rate_limited": 0,
+          "days": [
+            "2026-12-14"
+          ]
+        }
+      },
+      {
+        "bill": "logariasmos_3.pdf",
+        "all_correct": null,
+        "matches_expected": null,
+        "latency_seconds": null,
+        "input_tokens": null,
+        "output_tokens": null,
+        "input_note": null,
+        "missing": "No successful answer yet: run python -m eval.run_eval --cases logariasmos_3.pdf",
+        "all_runs": {
+          "calls": 1,
+          "answers": 0,
+          "fully_correct": 0,
+          "latency_median_seconds": null,
+          "latency_max_seconds": null,
+          "failures": {
+            "504": 1
+          },
+          "rate_limited": 0,
+          "days": [
+            "2026-12-14"
+          ]
+        }
+      }
+    ],
+    "gemini-4-hydrogen": [
+      {
+        "bill": "logariasmos_1.pdf",
+        "all_correct": null,
+        "matches_expected": null,
+        "latency_seconds": null,
+        "input_tokens": null,
+        "output_tokens": null,
+        "input_note": null,
+        "missing": "No successful answer yet: run python -m eval.run_eval --cases logariasmos_1.pdf",
+        "all_runs": {
+          "calls": 1,
+          "answers": 0,
+          "fully_correct": 0,
+          "latency_median_seconds": null,
+          "latency_max_seconds": null,
+          "failures": {
+            "timeout": 1
+          },
+          "rate_limited": 0,
+          "days": [
+            "2026-12-14"
+          ]
+        }
+      },
+      {
+        "bill": "logariasmos_2.pdf",
+        "all_correct": null,
+        "matches_expected": null,
+        "latency_seconds": null,
+        "input_tokens": null,
+        "output_tokens": null,
+        "input_note": null,
+        "missing": "No successful answer yet: run python -m eval.run_eval --cases logariasmos_2.pdf",
+        "all_runs": {
+          "calls": 1,
+          "answers": 0,
+          "fully_correct": 0,
+          "latency_median_seconds": null,
+          "latency_max_seconds": null,
+          "failures": {
+            "503": 1
+          },
+          "rate_limited": 0,
+          "days": [
+            "2026-12-14"
+          ]
+        }
+      },
+      {
+        "bill": "logariasmos_3.pdf",
+        "all_correct": null,
+        "matches_expected": null,
+        "latency_seconds": null,
+        "input_tokens": null,
+        "output_tokens": null,
+        "input_note": null,
+        "missing": "No successful answer yet: run python -m eval.run_eval --cases logariasmos_3.pdf",
+        "all_runs": {
+          "calls": 1,
+          "answers": 0,
+          "fully_correct": 0,
+          "latency_median_seconds": null,
+          "latency_max_seconds": null,
+          "failures": {
+            "timeout": 1
+          },
+          "rate_limited": 0,
+          "days": [
+            "2026-12-14"
+          ]
+        }
+      }
+    ]
+  },
+  "monthly_estimate_eur": {
+    "bills_per_day": 1000,
+    "mean_cost_per_bill_eur": 0.0,
+    "per_30_days_eur": 0.0,
+    "note": "API cost only, at today's price; see each bill's from_2027_01_01 for the new price."
+  }
+}

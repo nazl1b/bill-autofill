@@ -221,6 +221,49 @@ def test_failed_pdf_is_retried_the_same_day_for_part_a(cases_dir, tmp_path, monk
     assert order[:4] == ["logariasmos_1.pdf", "logariasmos_2.pdf", "logariasmos_3.pdf", "logariasmos_1.pdf"]
 
 
+def overloaded():
+    return genai_errors.APIError(503, {"error": {"code": 503, "message": "high demand", "status": "UNAVAILABLE"}})
+
+
+def test_three_failures_in_a_row_stop_that_model_only(cases_dir, tmp_path, monkeypatch):
+    providers = FakeProviders(monkeypatch, fail={("gemini", n): overloaded() for n in range(1, 20)})
+    results = tmp_path / "runs.jsonl"
+    cases = run_eval.find_cases(cases_dir, EXPECTED)
+
+    _, _, lines = run([GEMINI, OPENROUTER], cases, results, providers)
+    stored = run_eval.load_records(results)
+    assert len([r for r in stored if r["provider"] == "gemini"]) == run_eval.MAX_FAILURES_IN_A_ROW
+    assert len([r for r in stored if r["provider"] == "openrouter"]) == len(cases)  # it goes on
+    assert any("αποτυχίες στη σειρά" in line for line in lines)
+
+
+def test_a_success_between_failures_resets_the_count(cases_dir, tmp_path, monkeypatch):
+    failing = {("gemini", n): overloaded() for n in (1, 2, 4, 5)}  # the 3rd call answers
+    providers = FakeProviders(monkeypatch, fail=failing)
+    results = tmp_path / "runs.jsonl"
+    cases = run_eval.find_cases(cases_dir, EXPECTED)
+
+    run([GEMINI], cases, results, providers)
+    assert len(run_eval.load_records(results)) > 5  # never 3 in a row, so it did not stop
+
+
+def test_pdf_retries_are_shared_between_the_failed_bills(cases_dir):
+    cases = run_eval.find_cases(cases_dir, EXPECTED)
+    day = run_eval.quota_day(MONDAY_11)
+
+    def failed(n):
+        return {"case": f"logariasmos_{n}.pdf", "provider": "gemini", "model": GEMINI.model,
+                "quota_day": day.isoformat(), "status": "transient"}
+
+    records = [failed(1), failed(2), failed(3)]
+    order = []
+    for _ in range(run_eval.PDF_RETRIES_PER_DAY):
+        case = run_eval.next_case(cases, records, GEMINI, day)
+        order.append(case.case_id)
+        records.append(failed(int(case.case_id[len("logariasmos_")])))
+    assert order == ["logariasmos_1.pdf", "logariasmos_2.pdf"]  # not the same bill twice
+
+
 def test_unusable_answer_is_a_result_not_retried(cases_dir, tmp_path, monkeypatch):
     providers = FakeProviders(monkeypatch, fail={("gemini", 4): llm.ExtractionError("cut at the limit")})
     results = tmp_path / "runs.jsonl"
@@ -281,6 +324,25 @@ def test_part_a_has_every_bill_with_fields_time_tokens_and_cost(cases_dir, tmp_p
     # its paid version, so it stays at its own $0 instead of borrowing another model's price.
     muse = part_a["comparison"]["meta/muse-ember-1.1:free"][0]
     assert (muse["priced_as"], muse["cost_eur"]) == ("meta/muse-ember-1.1:free", 0)
+
+
+def test_part_a_says_when_a_pdf_was_read_as_pictures():
+    def record(model, settings):
+        return {"case": "logariasmos_1.pdf", "model": model, "status": "ok", "error": None, "all_correct": True,
+                "run_at": MONDAY_11.isoformat(), "quota_day": "2026-12-14", "form": {}, "fields": {},
+                "warnings": [], "latency_seconds": 5.0, "input_tokens": 9000, "output_tokens": 400,
+                "thinking_tokens": 0, "settings": settings}
+
+    muse = "meta/muse-ember-1.1:free"
+    records = [record(muse, {"pictures_sent": 2, "pdf_sent_as": "pictures at 200 dpi"}),
+               record("gemini-3.8-flash", {})]  # Gemini gets the PDF as it is
+
+    as_main = make_part_a.build_part_a(records, EXPECTED, muse, FX)["bills"][0]
+    assert "2 page(s) were sent as pictures at 200 dpi" in as_main["input_note"]
+
+    part_a = make_part_a.build_part_a(records, EXPECTED, "gemini-3.8-flash", FX)
+    assert "input_note" not in part_a["bills"][0]
+    assert part_a["comparison"][muse][0]["input_note"] == as_main["input_note"]
 
 
 def test_free_model_with_a_paid_twin_is_priced_as_the_twin():

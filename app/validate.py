@@ -264,6 +264,10 @@ def build_form(extraction: BillExtraction) -> FormSuggestion:
 
     if postal_code_warning:
         warn("postal_code", postal_code_warning)
+    if not extraction.is_electricity_bill:
+        # A water bill has a supply number too: it must never reach an electricity contract.
+        supply_number = supply_number_warning = None
+        warn("supply_number", "Δεν συμπληρώθηκε: το έγγραφο δεν μοιάζει με λογαριασμό ρεύματος.")
     if supply_number_warning:
         warn("supply_number", supply_number_warning)
     for name, value in (("full_name", full_name), ("address", address), ("city", city)):

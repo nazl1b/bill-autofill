@@ -863,7 +863,8 @@ function fillForm(data) {
   // Where on the paper to look: the line and number as printed, with their label.
   const read = data.extraction;
   addSource("address", read.supply_address_label, read.supply_address_line);
-  addSource("supply_number", read.supply_number_label, read.supply_number, true);
+  // Not for another kind of document: its number must not be offered for copying.
+  if (read.is_electricity_bill) addSource("supply_number", read.supply_number_label, read.supply_number, true);
 
   lines.push(flagged.size === 0
     ? "Ελέγξτε τα στοιχεία με τον λογαριασμό."
