@@ -263,18 +263,10 @@
   .msg .icon { margin-top: 2px; }
   .msg.warning { color: var(--warn-text); }
   .msg.error { color: var(--error-text); }
-  .msg.source {
-    padding: 4px 12px; border-radius: var(--radius-small);
-    background: var(--sage-light); color: var(--primary);
-    border-left: 2px solid var(--sage);
-  }
-  .msg.source .tag { font-weight: 500; margin-right: 4px; }
-  .nowrap { white-space: nowrap; }
 
   /* Numbers compared digit by digit with the paper: equal widths, and a
      slashed zero so 0 and the Greek letter Ο never look alike. Declared after
-     the input rules (whose "font" shorthand would reset it), and the same in
-     the field and in the "Στον λογαριασμό" line. */
+     the input rules (whose "font" shorthand would reset it). */
   .digits, input[type=text].digits {
     font-variant-numeric: tabular-nums slashed-zero;
     font-feature-settings: "tnum" 1, "zero" 1;
@@ -327,7 +319,6 @@
 <template id="icon-bank">
   <svg class="icon small" data-icon="warning" aria-hidden="true"><use href="#i-triangle-alert"></use></svg>
   <svg class="icon small" data-icon="error" aria-hidden="true"><use href="#i-circle-x"></use></svg>
-  <svg class="icon small" data-icon="source" aria-hidden="true"><use href="#i-file-text"></use></svg>
   <svg class="icon" data-icon="banner-info" aria-hidden="true"><use href="#i-info"></use></svg>
   <svg class="icon" data-icon="banner-success" aria-hidden="true"><use href="#i-circle-check"></use></svg>
   <svg class="icon" data-icon="banner-warning" aria-hidden="true"><use href="#i-triangle-alert"></use></svg>
@@ -693,25 +684,10 @@ function updateFieldState(name) {
 
 // live: the message comes from checking what the user typed (not from the reading).
 function addFieldMessage(name, kind, text, live = false) {
-  const messages = fieldBox(name).querySelector(".messages");
   const node = el("p", live ? `msg ${kind} live` : `msg ${kind}`);
   node.append(icon(kind), el("span", "", text));
-  messages.insertBefore(node, messages.querySelector(".msg.source"));  // the source line stays last
+  fieldBox(name).querySelector(".messages").append(node);
   updateFieldState(name);
-}
-
-// keepTogether: a number that must not break across lines (e.g. at its dash).
-function addSource(name, label, printed, keepTogether = false) {
-  if (!printed) return;
-  const line = el("p", "msg source");
-  const cleanLabel = label ? label.trim().replace(/:\s*$/, "") : "";
-  const value = printed.replace(/\s*\n\s*/g, " / ");
-  const text = el("span");
-  text.append(el("span", "tag", "Στον λογαριασμό:"));
-  if (cleanLabel) text.append(document.createTextNode(`${cleanLabel}: `));
-  text.append(el("span", keepTogether ? "digits nowrap" : "digits", value));
-  line.append(icon("source"), text);
-  fieldBox(name).querySelector(".messages").append(line);
 }
 
 function clearFieldMessages(kinds) {
@@ -817,7 +793,7 @@ async function startReading() {
   cancelLiveChecks();
   hideBanner($("form-message"));
   hideBanner($("upload-error"));
-  clearFieldMessages(["warning", "error", "source"]);
+  clearFieldMessages(["warning", "error"]);
   setBusy(true);
 
   try {
@@ -859,12 +835,6 @@ function fillForm(data) {
       lines.push(warning.message);  // e.g. "not an electricity bill"
     }
   }
-
-  // Where on the paper to look: the line and number as printed, with their label.
-  const read = data.extraction;
-  addSource("address", read.supply_address_label, read.supply_address_line);
-  // Not for another kind of document: its number must not be offered for copying.
-  if (read.is_electricity_bill) addSource("supply_number", read.supply_number_label, read.supply_number, true);
 
   lines.push(flagged.size === 0
     ? "Ελέγξτε τα στοιχεία με τον λογαριασμό."
@@ -967,7 +937,7 @@ $("reset-button").addEventListener("click", () => {
   setFiles([]);
   state.extraction = null;
   $("bill-form").reset();
-  clearFieldMessages(["warning", "error", "source"]);
+  clearFieldMessages(["warning", "error"]);
   hideBanner($("form-message"));
   hideBanner($("upload-error"));
   fieldset.disabled = false;
