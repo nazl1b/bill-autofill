@@ -1,8 +1,8 @@
-"""Measure the models on the evaluation cases, within the free tiers' daily limits.
+"""Measure the models on the evaluation cases, within a daily number of calls.
 
 Run from the project folder:
     python -m eval.run_eval --dry-run      # what would run today; calls nothing
-    python -m eval.run_eval                # today's batch: gemini-3.8-flash and the OpenRouter model
+    python -m eval.run_eval                # today's batch: two Claude and two OpenAI models (paid)
     python -m eval.run_eval --target gemini:gemini-4-hydrogen:12 --cases "*.pdf" "*injection*"
 
 Cases are the files and folders in eval/cases/, named after the bill they show:
@@ -12,15 +12,19 @@ Cases are the files and folders in eval/cases/, named after the bill they show:
 The correct answer comes from eval/expected.json, by bill name.
 
 Rules (PLAN.md, section 5, "Μέτρηση στα δωρεάν όρια"):
-- A daily budget per model (default 16 for Gemini, 19 for OpenRouter) and a hard cap that
-  leaves calls for tests on the page. The free tiers' "day" starts at midnight Pacific time.
+- A daily budget per model and a hard cap per provider. On the free tiers (Gemini 16,
+  OpenRouter 19) they keep calls for tests on the page; on the paid ones (Claude, OpenAI)
+  they stop a mistake from spending money. The "day" starts at midnight Pacific time.
 - No automatic retries: every attempt uses the daily quota. A failure is recorded as it
   happened; temporary failures (timeout, 5xx) are tried again later, on purpose.
 - A 429 stops that model for the day: the quota is used up. The batch continues tomorrow
   from where it stopped, because every call is written to the results file at once.
+- No key, a refused key or no credits stops that model and records nothing: it is our
+  account, not the model's answer, so the case runs again once the account is fixed.
 - 3 temporary failures in a row stop that model for this run (14/12: Gemini flash answered
   503/504 sixteen times out of sixteen, and the whole day's quota went on it).
-- 15 seconds' pause after every call (5 calls per minute is Gemini's free limit).
+- A pause before every call: 15 seconds for the free tiers (5 calls per minute is Gemini's
+  free limit), 1 second for the paid ones (their limits are thousands per minute).
 - Each PDF runs once per day (three timings on three days); a PDF that failed is tried
   again the same day (at most 2 extra calls), so results/part_a.json has all three bills.
 - Each provider is measured on its own (no fallback), so one's failures do not hide
@@ -52,7 +56,9 @@ CASES_DIR = ROOT / "eval" / "cases"
 EXPECTED_FILE = ROOT / "eval" / "expected.json"
 RESULTS_FILE = ROOT / "results" / "eval_runs.jsonl"
 
-PAUSE_SECONDS = 15.0
+PAUSE_SECONDS = 15.0  # free tiers
+PAID_PAUSE_SECONDS = 1.0
+PAID_PROVIDERS = {"claude", "openai"}
 PDF_RETRIES_PER_DAY = 2  # extra calls for PDFs that failed today
 MAX_ATTEMPTS_PER_CASE = 2  # a case that failed twice (timeout, 5xx) is not tried again
 # This many temporary failures in a row and the model is left alone until the next run:
@@ -60,10 +66,11 @@ MAX_ATTEMPTS_PER_CASE = 2  # a case that failed twice (timeout, 5xx) is not trie
 MAX_FAILURES_IN_A_ROW = 3
 CASE_SUFFIXES = {".pdf", ".jpg", ".jpeg", ".png"}
 
-DEFAULT_BUDGET = {"gemini": 16, "openrouter": 19}
+DEFAULT_BUDGET = {"gemini": 16, "openrouter": 19, "claude": 40, "openai": 40}
 # Per quota, whatever --target says. Gemini: 20 a day per model, 4 kept for the page.
 # OpenRouter: 50 a day for all free models together, 10 kept for the page.
-HARD_CAP = {"gemini": 16, "openrouter": 40}
+# Claude, OpenAI: no such quota; the cap (all models of the provider together) limits spending.
+HARD_CAP = {"gemini": 16, "openrouter": 40, "claude": 100, "openai": 100}
 
 # Lower runs first; when the day's calls run out, the last ones wait for tomorrow.
 PRIORITY = {
@@ -81,6 +88,7 @@ OTHER_PRIORITY = 4
 # (or our request) and is final.
 TRANSIENT = "transient"
 FINAL_STATUSES = {"ok", "unusable_answer", "error"}
+NO_ACCESS = "no_access"  # our key or credits; never stored
 
 
 # ---------------------------------------------------------------------------
@@ -160,7 +168,7 @@ class Target:
 
     @property
     def quota_key(self) -> str:
-        # Gemini counts each model separately; OpenRouter counts all free models together.
+        # Gemini counts each model separately; the others are counted per provider.
         return f"gemini:{self.model}" if self.provider == "gemini" else self.provider
 
 
@@ -168,7 +176,8 @@ def parse_target(text: str) -> Target:
     """'provider:model[:budget]'. The model may contain ':' itself (meta/muse-ember-1.1:free)."""
     provider, _, rest = text.partition(":")
     if provider not in DEFAULT_BUDGET or not rest:
-        raise ValueError(f"Bad --target {text!r}: use gemini:<model>[:budget] or openrouter:<model>[:budget].")
+        raise ValueError(f"Bad --target {text!r}: use <provider>:<model>[:budget], "
+                         f"provider one of {', '.join(DEFAULT_BUDGET)}.")
     model, budget = rest, DEFAULT_BUDGET[provider]
     head, _, tail = rest.rpartition(":")
     if head and tail.isdigit():
@@ -177,11 +186,12 @@ def parse_target(text: str) -> Target:
 
 
 def default_targets() -> list[Target]:
-    gemini_model = os.getenv("GEMINI_MODEL", llm.DEFAULT_GEMINI_MODEL)
-    openrouter_model = os.getenv("OPENROUTER_MODEL", llm.DEFAULT_OPENROUTER_MODEL)
+    """A mid-size and a small model from each company, at the same list prices."""
     return [
-        Target("gemini", gemini_model, DEFAULT_BUDGET["gemini"]),
-        Target("openrouter", openrouter_model, DEFAULT_BUDGET["openrouter"]),
+        Target("claude", "claude-sonnet-5-5", DEFAULT_BUDGET["claude"]),
+        Target("openai", "gpt-6.2-sol", DEFAULT_BUDGET["openai"]),
+        Target("claude", "claude-haiku-5-5", DEFAULT_BUDGET["claude"]),
+        Target("openai", "gpt-6-luna", DEFAULT_BUDGET["openai"]),
     ]
 
 
@@ -262,8 +272,10 @@ def next_case(cases: list[Case], records: list[dict], target: Target, today: dat
 # One call and its score
 # ---------------------------------------------------------------------------
 
-# Looked up at call time, so tests can replace llm.call_gemini / llm.call_openrouter.
+# Looked up at call time, so tests can replace llm.call_gemini and the others.
 CALLS = {
+    "claude": lambda files, model: llm.call_claude(files, model=model, max_attempts=1),
+    "openai": lambda files, model: llm.call_openai(files, model=model, max_attempts=1),
     "gemini": lambda files, model: llm.call_gemini(files, model=model, max_attempts=1),
     "openrouter": lambda files, model: llm.call_openrouter(files, model=model, max_attempts=1),
 }
@@ -300,6 +312,9 @@ def failure_status(error: BaseException) -> tuple[str, str]:
         return "rate_limited", "429"
     if reason:
         return TRANSIENT, reason
+    # Claude answers 400 "credit balance is too low", with no code of its own for it.
+    if getattr(error, "code", None) in (401, 402, 403) or "credit balance" in str(error).lower():
+        return NO_ACCESS, str(error)[:200]
     if isinstance(error, llm.ExtractionError):
         return "unusable_answer", str(error)[:200]
     # The provider's own message says why (e.g. OpenRouter's 404: no provider fits our settings).
@@ -373,7 +388,7 @@ async def run_batch(
     expected: dict,
     results_file: Path = RESULTS_FILE,
     *,
-    pause: float = PAUSE_SECONDS,
+    pause: float | None = None,  # None: by provider
     dry_run: bool = False,
     clock=lambda: datetime.now(timezone.utc),
     sleep=asyncio.sleep,
@@ -405,9 +420,14 @@ async def run_batch(
                 out(f"would run  {case.case_id:<40} {target.label}")
             else:
                 if not first_call:
-                    await sleep(pause)
+                    default = PAID_PAUSE_SECONDS if target.provider in PAID_PROVIDERS else PAUSE_SECONDS
+                    await sleep(default if pause is None else pause)
                 first_call = False
                 record = await run_case(case, target, expected, now=clock())
+                if record["status"] == NO_ACCESS:
+                    out(f"-- {target.label}: σταματά, κλειδί ή credits: {record['error']}")
+                    active.remove(target)
+                    continue
                 append_record(results_file, record)  # at once: a stop loses nothing
                 out(_line(record))
                 if record["status"] == "rate_limited":
@@ -443,17 +463,20 @@ def main(argv: list[str] | None = None) -> None:
     from dotenv import load_dotenv
 
     load_dotenv(ROOT / ".env")  # keys from the environment or .env, never from code
-    parser = argparse.ArgumentParser(description="Measure the models on eval/cases within the free daily limits.")
+    parser = argparse.ArgumentParser(description="Measure the models on eval/cases, within a daily number of calls.")
     parser.add_argument("--target", action="append", default=None,
-                        help="provider:model[:budget], repeatable. Default: Gemini flash (16) and the OpenRouter model (19).")
+                        help="provider:model[:budget], repeatable. Default: two Claude and two OpenAI models.")
     parser.add_argument("--cases", nargs="+", default=None, help="Only cases whose name matches, e.g. '*.pdf' '*injection*'.")
     parser.add_argument("--cases-dir", type=Path, default=CASES_DIR)
     parser.add_argument("--results", type=Path, default=RESULTS_FILE)
-    parser.add_argument("--pause", type=float, default=PAUSE_SECONDS)
+    parser.add_argument("--pause", type=float, default=None, help="Seconds before each call. Default: 1 paid, 15 free.")
     parser.add_argument("--dry-run", action="store_true", help="Show today's order; call nothing.")
     args = parser.parse_args(argv)
 
     targets = [parse_target(t) for t in args.target] if args.target else default_targets()
+    missing = sorted({llm.PROVIDERS[t.provider][1] for t in targets if not os.getenv(llm.PROVIDERS[t.provider][1])})
+    if missing and not args.dry_run:
+        sys.exit(f"Not set: {', '.join(missing)}. See .env.example.")
     expected = load_expected()
     if not args.cases_dir.is_dir():
         sys.exit(f"No folder {args.cases_dir}: put the sample PDFs there (see the top of this file).")
@@ -461,7 +484,7 @@ def main(argv: list[str] | None = None) -> None:
     if not cases:
         sys.exit("No cases to run: put the bills in eval/cases/ (see the top of this file).")
     print(f"{len(cases)} περιπτώσεις, ημέρα ορίων {quota_day(datetime.now(timezone.utc))}, "
-          f"παύση {args.pause:g}″, στόχοι: {', '.join(f'{t.label} ({t.budget})' for t in targets)}")
+          f"στόχοι: {', '.join(f'{t.label} ({t.budget})' for t in targets)}")
     asyncio.run(run_batch(targets, cases, expected, args.results, pause=args.pause, dry_run=args.dry_run))
 
 

@@ -3,7 +3,9 @@ fastapi==0.167.0
 uvicorn[standard]==0.56.0
 python-multipart==0.0.34
 
-# LLM providers: Gemini through its SDK, OpenRouter through plain HTTP (httpx)
+# LLM providers: Claude, OpenAI and Gemini through their SDKs, OpenRouter through plain HTTP (httpx)
+anthropic==2.21.0
+openai==3.69.1
 google-genai==3.9.0
 httpx==0.29.0
 

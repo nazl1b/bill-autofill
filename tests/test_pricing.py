@@ -27,11 +27,13 @@ def test_gemini_flash_price_doubles_on_1_january_2027():
     assert (january.input_per_mtok, january.output_per_mtok) == (1.50, 7.50)
 
 
-def test_claude_prices_read_on_13_december_2026():
+def test_claude_and_openai_list_prices():
     for model, expected in {
         "claude-opus-5-5": (4.00, 20.00),
         "claude-sonnet-5-5": (2.00, 10.00),
         "claude-haiku-5-5": (0.10, 0.50),
+        "gpt-6.2-sol": (2.00, 10.00),
+        "gpt-6-luna": (0.10, 0.50),
     }.items():
         price = pricing.price_for(model, DEC_2026)
         assert (price.input_per_mtok, price.output_per_mtok) == expected

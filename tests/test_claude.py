@@ -1,0 +1,147 @@
+"""Tests for the Claude call. No network: the real SDK talks to a fake server,
+so what is checked is the request that would really be sent."""
+
+import asyncio
+import base64
+import json
+
+import anthropic
+import httpx2
+import pytest
+
+from app import llm
+from app.prompt import SYSTEM_PROMPT, USER_TASK
+from test_api import make_pdf
+from test_validate import NRG  # a real answer for the nrg sample bill
+
+PDF = llm.BillFile(data=make_pdf(2), mime_type="application/pdf")
+PHOTO = llm.BillFile(data=b"\xff\xd8\xff fake page", mime_type="image/jpeg")
+
+
+def answer(text=None, stop_reason="end_turn"):
+    """A Messages API answer: an (empty) thinking block first, then the JSON."""
+    return 200, {
+        "id": "msg_1", "type": "message", "role": "assistant", "model": "claude-sonnet-5-5",
+        "content": [
+            {"type": "thinking", "thinking": "", "signature": "x"},
+            {"type": "text", "text": NRG.model_dump_json() if text is None else text},
+        ],
+        "stop_reason": stop_reason, "stop_sequence": None,
+        "usage": {"input_tokens": 6000, "output_tokens": 450, "output_tokens_details": {"thinking_tokens": 150}},
+    }
+
+
+def failure(status, kind="api_error", message="failed"):
+    return status, {"type": "error", "error": {"type": kind, "message": message}}
+
+
+@pytest.fixture
+def server(monkeypatch):
+    """server(reply, ...) sets the next replies, (status, body) or an exception; returns the requests sent."""
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key-not-real")
+    for name in ("CLAUDE_MODEL", "CLAUDE_EFFORT", "LLM_PRIMARY", "LLM_FALLBACK"):
+        monkeypatch.delenv(name, raising=False)
+
+    def start(*replies):
+        replies, requests = list(replies), []
+
+        def handle(request):
+            requests.append(request)
+            assert replies, "a request that the test did not plan for"
+            reply = replies.pop(0)
+            if isinstance(reply, Exception):
+                raise reply
+            return httpx2.Response(reply[0], json=reply[1], headers={"retry-after-ms": "1"})  # no real waiting
+
+        client = anthropic.AsyncAnthropic(
+            api_key="test-key-not-real", base_url="https://claude.test",
+            http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handle)),
+        )
+        monkeypatch.setattr(llm, "_claude_client", lambda: client)
+        return requests
+    return start
+
+
+def call(files=(PDF,), **kwargs):
+    return asyncio.run(llm.call_claude(list(files), **kwargs))
+
+
+def test_request_sends_the_pdf_itself_the_same_prompt_and_a_strict_schema(server):
+    requests = server(answer())
+    call([PDF, PHOTO])
+    body = json.loads(requests[0].content)
+    assert (body["model"], body["system"]) == ("claude-sonnet-5-5", SYSTEM_PROMPT)
+    pdf, photo, task = body["messages"][0]["content"]  # files first, the task last
+    assert (pdf["type"], pdf["source"]["media_type"]) == ("document", "application/pdf")
+    assert base64.b64decode(pdf["source"]["data"]) == PDF.data
+    assert (photo["type"], photo["source"]["media_type"]) == ("image", "image/jpeg")
+    assert task == {"type": "text", "text": USER_TASK}
+    assert body["output_config"]["effort"] == "low"
+    schema = body["output_config"]["format"]["schema"]
+    assert schema["additionalProperties"] is False
+    assert schema["required"] == list(llm.BillExtraction.model_fields)
+    assert "tools" not in body
+
+
+def test_answer_gives_fields_and_tokens(server):
+    server(answer())
+    result = call(model="claude-haiku-5-5")
+    assert result.fields == NRG
+    assert (result.provider, result.model) == ("claude", "claude-haiku-5-5")
+    assert (result.input_tokens, result.output_tokens, result.thinking_tokens) == (6000, 450, 150)
+    assert result.attempts == 1
+
+
+def test_overload_is_retried_once_by_the_sdk(server):
+    server(failure(529, "overloaded_error"), answer())
+    result = call()
+    assert result.attempts == 2
+
+
+def test_measurement_does_not_retry(server):
+    requests = server(failure(529, "overloaded_error"))
+    with pytest.raises(llm.ProviderError) as caught:
+        call(max_attempts=1)
+    assert len(requests) == 1
+    assert llm.fallback_reason(caught.value) == "529"
+
+
+def test_bad_request_is_not_retried_and_keeps_the_reason(server):
+    requests = server(failure(400, "invalid_request_error", "credit balance is too low"))
+    with pytest.raises(llm.ProviderError, match="credit balance") as caught:
+        call()
+    assert len(requests) == 1
+    assert llm.fallback_reason(caught.value) is None  # our problem: another provider is not the answer
+
+
+@pytest.mark.parametrize("error, reason", [
+    (httpx2.ReadTimeout("slow"), "timeout"),
+    (httpx2.ConnectError("down"), "connection"),
+])
+def test_timeout_and_lost_connection_may_use_the_fallback(server, error, reason):
+    requests = server(error)
+    with pytest.raises((TimeoutError, ConnectionError)) as caught:
+        call(max_attempts=1)  # as when a fallback is waiting: it is the retry
+    assert len(requests) == 1
+    assert llm.fallback_reason(caught.value) == reason
+
+
+@pytest.mark.parametrize("reply, message", [
+    (answer('{"is_electricity_bill": tr', "max_tokens"), "cut"),
+    (answer("", "refusal"), "declined"),
+    (answer(""), "no answer"),
+    (answer('{"full_name": "ΚΑΡΑΓΙΑΝΝΗ"}'), "does not match"),
+])
+def test_unusable_answers_are_errors_without_the_bills_content(server, reply, message):
+    server(reply)
+    with pytest.raises(llm.ExtractionError, match=message) as caught:
+        call()
+    assert "ΚΑΡΑΓΙΑΝΝΗ" not in str(caught.value)
+
+
+def test_missing_key_is_an_error_before_any_request(server, monkeypatch):
+    requests = server()
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    with pytest.raises(llm.ExtractionError, match="ANTHROPIC_API_KEY"):
+        call()
+    assert requests == []

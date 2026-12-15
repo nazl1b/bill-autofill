@@ -3,12 +3,12 @@
 Try it from the command line (one or more files of the same bill):
     python -m app.llm path\\to\\bill.pdf
     python -m app.llm page1.jpg page2.jpg
-    python -m app.llm --provider openrouter path\\to\\bill.pdf   (one provider, no fallback)
+    python -m app.llm --provider claude path\\to\\bill.pdf   (one provider, no fallback)
 
-Providers: Gemini (main) and OpenRouter (second model, and fallback when
-Gemini does not answer). Every provider gets the same prompt and schema and
-returns the same ExtractionResult, so comparisons are fair. extract() tries
-LLM_PRIMARY, then LLM_FALLBACK if that is set and has a key.
+Providers: Claude and OpenAI (paid), Gemini and OpenRouter (free tiers). Every
+provider gets the same prompt and schema and returns the same ExtractionResult,
+so comparisons are fair. extract() tries LLM_PRIMARY, then LLM_FALLBACK if that
+is set and has a key.
 
 A call that fails with a temporary provider error (overload, rate limit) is
 retried once. The result records how many attempts it took, so measurements
@@ -17,7 +17,11 @@ show how often the provider fails, not only how slow it is.
 Settings come from arguments or environment variables, so the evaluation
 script can compare them without code changes:
     LLM_PRIMARY              default gemini
-    LLM_FALLBACK             openrouter, or empty for no fallback (default empty)
+    LLM_FALLBACK             another provider, or empty for no fallback (default empty)
+    CLAUDE_MODEL             default claude-sonnet-5-5
+    CLAUDE_EFFORT            low | medium | high | xhigh | max (default low)
+    OPENAI_MODEL             default gpt-6.2-sol
+    OPENAI_REASONING_EFFORT  low | medium | high | xhigh | max (default low)
     GEMINI_MODEL             default gemini-3.8-flash
     GEMINI_THINKING_LEVEL    low | medium | high            (default low)
     GEMINI_MEDIA_RESOLUTION  low | medium | high | ultra_high (default: model's own)
@@ -37,12 +41,15 @@ import os
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
+import anthropic
 import httpx
 import httpx2  # the HTTP library google-genai uses: its timeouts are what Gemini raises
+import openai
 import pypdfium2 as pdfium
 from google import genai
 from google.genai import errors, types
@@ -65,6 +72,7 @@ logger = logging.getLogger("bill_autofill.llm")
 # overloaded ("high demand"), gateway timeout. Other errors (bad request,
 # wrong key) would fail again, so they are raised at once. A timeout is not
 # retried either: the user would wait twice the timeout.
+# For Gemini; Claude and OpenAI use their SDKs' own retries.
 RETRYABLE_STATUS_CODES = {429, 500, 503, 504}
 MAX_ATTEMPTS = 2  # the first call plus one retry
 RETRY_DELAY_SECONDS = 2.0
@@ -81,7 +89,11 @@ class ExtractionError(Exception):
 
 
 class ProviderError(Exception):
-    """A provider answered with an error status. (Gemini raises its SDK's APIError instead.)"""
+    """A provider answered with an error status. (Gemini raises its SDK's APIError instead.)
+
+    Claude and OpenAI errors are turned into this one (_sdk_errors), so the rest of
+    the app does not need to know their SDKs.
+    """
 
     def __init__(self, provider: str, code: int, message: str = ""):
         super().__init__(f"{provider} error {code}: {message}"[:300])
@@ -105,7 +117,7 @@ class ExtractionResult:
     settings: dict = field(default_factory=dict)
     latency_seconds: float = 0.0  # what the user waited, retries included
     attempts: int = 1
-    retried_errors: list[int] = field(default_factory=list)  # status codes of failed attempts
+    retried_errors: list[int] = field(default_factory=list)  # their status codes (Gemini, OpenRouter only)
     input_tokens: int = 0
     output_tokens: int = 0  # billed output: the answer plus thinking tokens
     thinking_tokens: int = 0  # already included in output_tokens
@@ -130,6 +142,17 @@ class ExtractionResult:
             "fallback_from": self.fallback_from,
             "fallback_reason": self.fallback_reason,
         }
+
+
+def strict_schema() -> dict:
+    """BillExtraction as a strict JSON schema: every field required (null allowed), nothing extra."""
+    schema = BillExtraction.model_json_schema()
+    schema["additionalProperties"] = False
+    return schema
+
+
+def _base64(file: BillFile) -> str:
+    return base64.b64encode(file.data).decode("ascii")
 
 
 @lru_cache(maxsize=1)
@@ -253,13 +276,6 @@ def _openrouter_client() -> httpx.AsyncClient:
     return httpx.AsyncClient(timeout=TIMEOUT_SECONDS)
 
 
-def _openrouter_schema() -> dict:
-    """BillExtraction as a strict JSON schema: every field required (null allowed), nothing extra."""
-    schema = BillExtraction.model_json_schema()
-    schema["additionalProperties"] = False
-    return schema
-
-
 def pdf_to_images(data: bytes) -> list[BillFile]:
     """Each page of the PDF as a JPEG picture at PDF_RENDER_DPI."""
     pages = []
@@ -289,7 +305,7 @@ def as_images(files: list[BillFile]) -> list[BillFile]:
 def _openrouter_part(file: BillFile) -> dict:
     if file.mime_type == "application/pdf":
         raise ValueError("PDFs go to OpenRouter as pictures: call as_images first.")
-    data_url = f"data:{file.mime_type};base64,{base64.b64encode(file.data).decode('ascii')}"
+    data_url = f"data:{file.mime_type};base64,{_base64(file)}"
     return {"type": "image_url", "image_url": {"url": data_url}}
 
 
@@ -307,7 +323,7 @@ def openrouter_request(
         ],
         "response_format": {
             "type": "json_schema",
-            "json_schema": {"name": "bill_extraction", "strict": True, "schema": _openrouter_schema()},
+            "json_schema": {"name": "bill_extraction", "strict": True, "schema": strict_schema()},
         },
         "max_tokens": MAX_OUTPUT_TOKENS,
         "reasoning": {"effort": reasoning_effort},
@@ -428,15 +444,191 @@ async def call_openrouter(
 
 
 # ---------------------------------------------------------------------------
+# Claude and OpenAI: paid, through their official SDKs. Both read PDFs directly
+# (the text and a picture of every page), so nothing is converted here.
+# ---------------------------------------------------------------------------
+
+DEFAULT_CLAUDE_MODEL = "claude-sonnet-5-5"
+DEFAULT_OPENAI_MODEL = "gpt-6.2-sol"
+DEFAULT_EFFORT = "low"  # copying five values needs little thinking; same level for every provider
+
+
+def _require_key(name: str) -> None:
+    if not os.getenv(name):
+        raise ExtractionError(f"{name} is not set.")
+
+
+# Retries are the SDKs' own: they wait as long as the provider asks, and they also retry
+# lost connections and timeouts. The number of retries is set on each call.
+@lru_cache(maxsize=1)
+def _claude_client() -> anthropic.AsyncAnthropic:
+    return anthropic.AsyncAnthropic(timeout=TIMEOUT_SECONDS)  # reads ANTHROPIC_API_KEY
+
+
+@lru_cache(maxsize=1)
+def _openai_client() -> openai.AsyncOpenAI:
+    return openai.AsyncOpenAI(timeout=TIMEOUT_SECONDS)  # reads OPENAI_API_KEY
+
+
+@contextmanager
+def _sdk_errors(provider: str, sdk):
+    """Turn the SDK's errors into ours. sdk is the module: both name their errors the same way."""
+    try:
+        yield
+    except sdk.APITimeoutError as error:  # before APIConnectionError: it is a kind of it
+        raise TimeoutError(f"{provider} did not answer in time") from error
+    except sdk.APIConnectionError as error:
+        raise ConnectionError(f"no connection to {provider}") from error
+    except sdk.APIStatusError as error:
+        raise ProviderError(provider, error.status_code, error.message) from error
+
+
+def _parse_answer(text: str | None, model: str) -> BillExtraction:
+    if not text:
+        raise ExtractionError(f"The model returned no answer (model {model}).")
+    try:
+        return BillExtraction.model_validate_json(text)
+    except ValueError:  # "from None": pydantic's message quotes the answer, which is personal data
+        raise ExtractionError(f"The answer does not match the form's fields (model {model}).") from None
+
+
+def _cut_answer(model: str) -> ExtractionError:
+    logger.warning("answer cut at max_output_tokens=%d (model %s)", MAX_OUTPUT_TOKENS, model)
+    return ExtractionError(f"The answer was cut at the {MAX_OUTPUT_TOKENS}-token output limit.")
+
+
+def _claude_part(file: BillFile) -> dict:
+    kind = "document" if file.mime_type == "application/pdf" else "image"
+    return {"type": kind, "source": {"type": "base64", "media_type": file.mime_type, "data": _base64(file)}}
+
+
+async def call_claude(
+    files: list[BillFile],
+    model: str | None = None,
+    effort: str | None = None,
+    max_attempts: int = MAX_ATTEMPTS,
+) -> ExtractionResult:
+    """Send the bill's files to Claude and return the extracted fields."""
+    model = model or os.getenv("CLAUDE_MODEL", DEFAULT_CLAUDE_MODEL)
+    effort = effort or os.getenv("CLAUDE_EFFORT", DEFAULT_EFFORT)
+    _require_key("ANTHROPIC_API_KEY")
+
+    request = {
+        "model": model,
+        "max_tokens": MAX_OUTPUT_TOKENS,
+        "system": SYSTEM_PROMPT,
+        "messages": [{
+            "role": "user",
+            "content": [_claude_part(f) for f in files] + [{"type": "text", "text": USER_TASK}],
+        }],
+        "output_config": {"effort": effort, "format": {"type": "json_schema", "schema": strict_schema()}},
+    }
+    client = _claude_client().with_options(max_retries=max_attempts - 1)
+    start = time.perf_counter()
+    with _sdk_errors("claude", anthropic):
+        raw = await client.messages.with_raw_response.create(**request)  # raw: it knows the retries taken
+        response = await raw.parse()
+    latency = time.perf_counter() - start
+
+    if response.stop_reason == "max_tokens":
+        raise _cut_answer(model)
+    if response.stop_reason == "refusal":
+        raise ExtractionError(f"The model declined to answer (model {model}).")
+    fields = _parse_answer(next((b.text for b in response.content if b.type == "text"), None), model)
+
+    usage = response.usage
+    details = usage.output_tokens_details
+    return ExtractionResult(
+        fields=fields,
+        provider="claude",
+        model=model,
+        settings={"effort": effort},
+        latency_seconds=latency,
+        attempts=raw.retries_taken + 1,
+        input_tokens=usage.input_tokens,  # all of them: we do not use prompt caching
+        output_tokens=usage.output_tokens,  # thinking included
+        thinking_tokens=details.thinking_tokens if details else 0,
+    )
+
+
+def _openai_part(file: BillFile) -> dict:
+    data_url = f"data:{file.mime_type};base64,{_base64(file)}"
+    if file.mime_type == "application/pdf":
+        return {"type": "input_file", "filename": "bill.pdf", "file_data": data_url}  # not the user's file name
+    return {"type": "input_image", "image_url": data_url, "detail": "auto"}
+
+
+async def call_openai(
+    files: list[BillFile],
+    model: str | None = None,
+    reasoning_effort: str | None = None,
+    max_attempts: int = MAX_ATTEMPTS,
+) -> ExtractionResult:
+    """Send the bill's files to OpenAI and return the extracted fields."""
+    model = model or os.getenv("OPENAI_MODEL", DEFAULT_OPENAI_MODEL)
+    reasoning_effort = reasoning_effort or os.getenv("OPENAI_REASONING_EFFORT", DEFAULT_EFFORT)
+    _require_key("OPENAI_API_KEY")
+
+    request = {
+        "model": model,
+        "max_output_tokens": MAX_OUTPUT_TOKENS,
+        "instructions": SYSTEM_PROMPT,
+        "input": [{
+            "role": "user",
+            "content": [_openai_part(f) for f in files] + [{"type": "input_text", "text": USER_TASK}],
+        }],
+        "text": {"format": {
+            "type": "json_schema", "name": "bill_extraction", "strict": True, "schema": strict_schema(),
+        }},
+        "reasoning": {"effort": reasoning_effort},
+        "store": False,  # the default keeps the answer at OpenAI for 30 days
+        # Caching is on by default, and cached tokens have other prices. Off, so that
+        # every input token costs the list price and the cost formula is exact.
+        "prompt_cache_options": {"mode": "explicit"},
+    }
+    client = _openai_client().with_options(max_retries=max_attempts - 1)
+    start = time.perf_counter()
+    with _sdk_errors("openai", openai):
+        raw = await client.responses.with_raw_response.create(**request)  # raw: it knows the retries taken
+        response = raw.parse()
+    latency = time.perf_counter() - start
+
+    if response.status == "incomplete":
+        if response.incomplete_details and response.incomplete_details.reason == "max_output_tokens":
+            raise _cut_answer(model)
+        raise ExtractionError(f"The model did not finish its answer (model {model}).")
+    if response.status == "failed":
+        raise ProviderError("openai", 502, "the response failed")
+    fields = _parse_answer(response.output_text, model)  # empty if the model declined
+
+    usage = response.usage
+    cached = usage.input_tokens_details.cached_tokens + usage.input_tokens_details.cache_write_tokens
+    if cached:
+        logger.warning("%d cached tokens (model %s): the cost formula is not exact", cached, model)
+    return ExtractionResult(
+        fields=fields,
+        provider="openai",
+        model=model,
+        settings={"reasoning_effort": reasoning_effort, "cached_tokens": cached},  # read + written; must be 0
+        latency_seconds=latency,
+        attempts=raw.retries_taken + 1,
+        input_tokens=usage.input_tokens,
+        output_tokens=usage.output_tokens,  # reasoning included
+        thinking_tokens=usage.output_tokens_details.reasoning_tokens,
+        total_tokens_reported=usage.total_tokens,
+    )
+
+
+# ---------------------------------------------------------------------------
 # Main provider and fallback
 # ---------------------------------------------------------------------------
 
 # Each provider: its call and the variable that holds its key. Every call takes
-# (files, max_attempts=...) and returns an ExtractionResult. To add Claude later:
-# write call_claude the same way and add
-#     "claude": (lambda files, **kw: call_claude(files, **kw), "ANTHROPIC_API_KEY"),
+# (files, max_attempts=...) and returns an ExtractionResult.
 # (The lambdas look the function up at call time, so tests can replace it.)
 PROVIDERS = {
+    "claude": (lambda files, **kw: call_claude(files, **kw), "ANTHROPIC_API_KEY"),
+    "openai": (lambda files, **kw: call_openai(files, **kw), "OPENAI_API_KEY"),
     "gemini": (lambda files, **kw: call_gemini(files, **kw), "GEMINI_API_KEY"),
     "openrouter": (lambda files, **kw: call_openrouter(files, **kw), "OPENROUTER_API_KEY"),
 }
@@ -444,7 +636,7 @@ PROVIDERS = {
 # Failures where another provider may well answer: timeout, rate limit,
 # overload, server error. Not a bad request, a wrong key or an unusable answer:
 # those say something about our request or the bill, not about the provider's load.
-FALLBACK_STATUS_CODES = {408, 429, 500, 502, 503, 504}
+FALLBACK_STATUS_CODES = {408, 429, 500, 502, 503, 504, 529}
 
 
 def fallback_reason(error: BaseException) -> str | None:
@@ -453,7 +645,7 @@ def fallback_reason(error: BaseException) -> str | None:
         return str(error.code) if error.code in FALLBACK_STATUS_CODES else None
     if isinstance(error, (httpx.TimeoutException, httpx2.TimeoutException, TimeoutError)):
         return "timeout"
-    if isinstance(error, (httpx.TransportError, httpx2.TransportError)):
+    if isinstance(error, (httpx.TransportError, httpx2.TransportError, ConnectionError)):
         return "connection"
     return None
 
@@ -464,7 +656,7 @@ def provider_chain() -> list[str]:
     The fallback is off unless LLM_FALLBACK is set: it sends the bill to a
     second company, so that is a choice to make on purpose.
     """
-    primary = os.getenv("LLM_PRIMARY", "gemini").strip().lower()
+    primary = (os.getenv("LLM_PRIMARY") or "gemini").strip().lower()
     fallback = os.getenv("LLM_FALLBACK", "").strip().lower()
     for name in (primary, fallback):
         if name and name not in PROVIDERS:

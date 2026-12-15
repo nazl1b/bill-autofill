@@ -1,4 +1,4 @@
-"""Tests for eval/run_eval.py and eval/make_part_a.py. No model calls: both providers are fakes,
+"""Tests for eval/run_eval.py and eval/make_part_a.py. No model calls: every provider is a fake,
 and the clock and the pause are fakes too."""
 
 import asyncio
@@ -46,6 +46,8 @@ class FakeProviders:
         self.fail = fail or {}  # (provider, case number in order) -> exception
         monkeypatch.setattr(llm, "call_gemini", self._fake("gemini"))
         monkeypatch.setattr(llm, "call_openrouter", self._fake("openrouter"))
+        monkeypatch.setattr(llm, "call_claude", self._fake("claude"))
+        monkeypatch.setattr(llm, "call_openai", self._fake("openai"))
         self.current_bill = None
 
     def _fake(self, provider):
@@ -126,6 +128,8 @@ def test_cases_can_be_narrowed_by_name(cases_dir):
     ("gemini:gemini-4-hydrogen:12", ("gemini", "gemini-4-hydrogen", 12)),
     ("openrouter:meta/muse-ember-1.1:free", ("openrouter", "meta/muse-ember-1.1:free", 19)),
     ("openrouter:meta/muse-ember-1.1:free:3", ("openrouter", "meta/muse-ember-1.1:free", 3)),
+    ("claude:claude-haiku-5-5", ("claude", "claude-haiku-5-5", 40)),
+    ("openai:gpt-6.2-sol:1", ("openai", "gpt-6.2-sol", 1)),
 ])
 def test_target_parsing_keeps_colons_in_the_model_name(text, expected):
     t = run_eval.parse_target(text)
@@ -134,7 +138,7 @@ def test_target_parsing_keeps_colons_in_the_model_name(text, expected):
 
 def test_unknown_provider_in_target_is_an_error():
     with pytest.raises(ValueError):
-        run_eval.parse_target("claude:claude-opus-5-5")
+        run_eval.parse_target("mistral:some-model")
 
 
 def test_quota_day_starts_at_10_in_greece():
@@ -161,6 +165,27 @@ def test_batch_scores_every_case_with_both_providers_one_try_each(cases_dir, tmp
     assert len(stored) == len(new)
     assert all(r["status"] == "ok" and r["all_correct"] for r in stored)
     assert stored[0]["quota_day"] == "2026-12-14"
+
+
+def test_default_batch_is_four_priced_models_with_a_short_pause(cases_dir, tmp_path, monkeypatch):
+    providers = FakeProviders(monkeypatch)
+    cases = run_eval.find_cases(cases_dir, EXPECTED)
+    targets = run_eval.default_targets()
+    assert all(t.model in pricing.PRICES for t in targets)  # a cost for every answer
+
+    new, sleeps, _ = run(targets, cases, tmp_path / "runs.jsonl", providers)
+
+    assert len(new) == 4 * len(cases) and all(r["all_correct"] for r in new)
+    assert [c[1] for c in providers.calls[:4]] == ["claude-sonnet-5-5", "gpt-6.2-sol", "claude-haiku-5-5", "gpt-6-luna"]
+    assert sleeps == [run_eval.PAID_PAUSE_SECONDS] * (len(new) - 1)
+
+
+def test_paid_cap_counts_all_models_of_the_provider_together(cases_dir, tmp_path, monkeypatch):
+    providers = FakeProviders(monkeypatch)
+    monkeypatch.setattr(run_eval, "HARD_CAP", {"claude": 3})
+    targets = [Target("claude", "claude-sonnet-5-5", 40), Target("claude", "claude-haiku-5-5", 40)]
+    run(targets, run_eval.find_cases(cases_dir, EXPECTED), tmp_path / "runs.jsonl", providers)
+    assert len(providers.calls) == 3
 
 
 def test_budget_stops_the_day_and_the_next_day_continues(cases_dir, tmp_path, monkeypatch):
@@ -264,6 +289,26 @@ def test_pdf_retries_are_shared_between_the_failed_bills(cases_dir):
     assert order == ["logariasmos_1.pdf", "logariasmos_2.pdf"]  # not the same bill twice
 
 
+@pytest.mark.parametrize("error", [
+    llm.ProviderError("claude", 400, "Your credit balance is too low to access the Anthropic API."),
+    llm.ProviderError("claude", 401, "invalid x-api-key"),
+])
+def test_no_credits_or_a_bad_key_stops_the_model_and_the_case_runs_later(cases_dir, tmp_path, monkeypatch, error):
+    """Otherwise credits running out would count as wrong answers for every case left."""
+    claude = Target("claude", "claude-sonnet-5-5", 40)
+    results = tmp_path / "runs.jsonl"
+    cases = run_eval.find_cases(cases_dir, EXPECTED)
+    providers = FakeProviders(monkeypatch, fail={("claude", 3): error})
+
+    _, _, lines = run([claude], cases, results, providers)
+    assert len(providers.calls) == 3
+    assert [r["status"] for r in run_eval.load_records(results)] == ["ok", "ok"]
+    assert any("credits" in line for line in lines)
+
+    run([claude], cases, results, FakeProviders(monkeypatch))  # the account is fixed
+    assert [r["case"] for r in run_eval.load_records(results)] == [c.case_id for c in cases]
+
+
 def test_unusable_answer_is_a_result_not_retried(cases_dir, tmp_path, monkeypatch):
     providers = FakeProviders(monkeypatch, fail={("gemini", 4): llm.ExtractionError("cut at the limit")})
     results = tmp_path / "runs.jsonl"
@@ -317,7 +362,7 @@ def test_part_a_has_every_bill_with_fields_time_tokens_and_cost(cases_dir, tmp_p
     assert cost["formula"] == (
         "(2,500 × $0.75 + 200 × $3.75) / 1,000,000 = $0.002625; $0.002625 / 1.0820 USD per EUR = €0.002426"
     )
-    assert cost["billed"] is False
+    assert cost["billed"] is False and "free tier" in cost["note"]
     assert cost["from_2027_01_01"]["cost_usd"] == pytest.approx(0.00525)
     assert part_a["monthly_estimate_eur"]["per_30_days_eur"] == pytest.approx(round(0.0026260 / 1.0820 * 1000 * 30, 2), abs=0.1)
     # The free OpenRouter model is shown next to it. meta/muse-ember is its predecessor, not
@@ -326,9 +371,26 @@ def test_part_a_has_every_bill_with_fields_time_tokens_and_cost(cases_dir, tmp_p
     assert (muse["priced_as"], muse["cost_eur"]) == ("meta/muse-ember-1.1:free", 0)
 
 
+def test_part_a_prices_paid_calls_at_the_list_price_and_says_they_were_paid(cases_dir, tmp_path, monkeypatch):
+    providers = FakeProviders(monkeypatch)
+    results = tmp_path / "runs.jsonl"
+    run(run_eval.default_targets(), run_eval.find_cases(cases_dir, EXPECTED), results, providers)
+
+    part_a = make_part_a.build_part_a(run_eval.load_records(results), EXPECTED, "claude-sonnet-5-5", FX)
+    for bill in part_a["bills"]:
+        assert bill["cost"]["billed"] is True
+        assert "free" not in bill["cost"]["note"].lower()
+        assert bill["cost"]["cost_usd"] == pytest.approx((2500 * 2 + 200 * 10) / 1_000_000)
+        assert "from_2027_01_01" not in bill["cost"]
+    assert "2027" not in part_a["monthly_estimate_eur"]["note"]
+    assert set(part_a["comparison"]) == {"gpt-6.2-sol", "claude-haiku-5-5", "gpt-6-luna"}
+    assert part_a["comparison"]["gpt-6-luna"][0]["cost_eur"] == pytest.approx(0.00035 / 1.0820, abs=1e-6)
+
+
 def test_part_a_says_when_a_pdf_was_read_as_pictures():
     def record(model, settings):
-        return {"case": "logariasmos_1.pdf", "model": model, "status": "ok", "error": None, "all_correct": True,
+        provider = "openrouter" if model.endswith(":free") else "gemini"
+        return {"case": "logariasmos_1.pdf", "provider": provider, "model": model, "status": "ok", "error": None, "all_correct": True,
                 "run_at": MONDAY_11.isoformat(), "quota_day": "2026-12-14", "form": {}, "fields": {},
                 "warnings": [], "latency_seconds": 5.0, "input_tokens": 9000, "output_tokens": 400,
                 "thinking_tokens": 0, "settings": settings}

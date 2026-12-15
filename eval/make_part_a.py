@@ -1,15 +1,15 @@
 """Build results/part_a.json for the 3 sample PDFs from the stored measurements. No model calls.
 
-    python -m eval.make_part_a                          # with gemini-3.8-flash, the app's main model
-    python -m eval.make_part_a --model gemini-4-hydrogen
+    python -m eval.make_part_a --model claude-sonnet-5-5     # the model the app uses
 
 For each bill: the fields, response time, input and output tokens, and the cost in euros
 with the calculation written out (app/pricing.py, ECB rate of the day). The answer shown
 is the first successful run; every run of that PDF is summed up next to it (median and
 maximum time, failures). Other models measured on the same PDFs are listed for comparison.
 
-The measurements ran on free tiers, so nothing was billed. The cost shown is what the
-paid tier would charge for the same tokens; for a free OpenRouter model, its paid twin.
+Claude and OpenAI calls were paid, and the cost is the list price of their tokens. Gemini and
+OpenRouter ran on free tiers, so nothing was billed: the cost shown is what the paid tier
+would charge for the same tokens; for a free OpenRouter model, its paid twin.
 Run it again after every batch: it only reads results/eval_runs.jsonl.
 """
 
@@ -27,8 +27,8 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app import llm, pricing  # noqa: E402
-from eval.run_eval import EXPECTED_FILE, RESULTS_FILE, load_expected, load_records  # noqa: E402
+from app import pricing  # noqa: E402
+from eval.run_eval import EXPECTED_FILE, PAID_PROVIDERS, RESULTS_FILE, load_expected, load_records  # noqa: E402
 
 PART_A_FILE = ROOT / "results" / "part_a.json"
 BILLS_PER_DAY = 1000  # the assignment's assumption for Part B
@@ -72,8 +72,10 @@ def _cost(record: dict, fx: pricing.FxRate) -> dict:
     now = pricing.cost_of(model, record["input_tokens"], record["output_tokens"], measured_on, fx)
     later = pricing.cost_of(model, record["input_tokens"], record["output_tokens"], max(measured_on, PRICE_CHANGE), fx)
     cost = now.to_dict()
-    cost["billed"] = False
-    if model != record["model"]:
+    cost["billed"] = record["provider"] in PAID_PROVIDERS
+    if cost["billed"]:
+        cost["note"] = "A paid call, at the provider's public list price."
+    elif model != record["model"]:
         cost["note"] = (f"Measured on the free tier: nothing was billed. Priced as {model}, "
                         f"the paid version of {record['model']}.")
     elif record["model"].endswith(":free"):
@@ -135,8 +137,8 @@ def build_part_a(records: list[dict], expected: dict, model: str, fx: pricing.Fx
         "generated_at": (now or datetime.now(timezone.utc)).isoformat(timespec="seconds"),
         "model": model,
         "how_measured": (
-            "One call per bill and run, no retries, no fallback; free tiers (Gemini free, OpenRouter :free). "
-            "Time is what the call took, so it includes the free tier's queues. Each PDF ran once a day."
+            "One call per bill and run, no retries, no fallback. Claude and OpenAI: paid API. Gemini and "
+            "OpenRouter: free tiers, so their times include the free tier's queues. Each PDF ran once a day."
         ),
         "cost_formula": "cost_usd = (input_tokens × input_price + output_tokens × output_price) / 1,000,000; "
                         "cost_eur = cost_usd / ECB rate (1 EUR = X USD)",
@@ -151,14 +153,16 @@ def build_part_a(records: list[dict], expected: dict, model: str, fx: pricing.Fx
             "bills_per_day": BILLS_PER_DAY,
             "mean_cost_per_bill_eur": round(mean, 6),
             "per_30_days_eur": round(pricing.monthly(mean, BILLS_PER_DAY), 2),
-            "note": "API cost only, at today's price; see each bill's from_2027_01_01 for the new price.",
+            "note": "API cost only, at today's price.",
         }
+        if any("from_2027_01_01" in e.get("cost", {}) for e in entries):
+            result["monthly_estimate_eur"]["note"] += " See each bill's from_2027_01_01 for the new price."
     return result
 
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Build results/part_a.json from the stored measurements.")
-    parser.add_argument("--model", default=llm.DEFAULT_GEMINI_MODEL)
+    parser.add_argument("--model", required=True, help="The model the app uses, e.g. claude-sonnet-5-5.")
     parser.add_argument("--results", type=Path, default=RESULTS_FILE)
     parser.add_argument("--output", type=Path, default=PART_A_FILE)
     args = parser.parse_args(argv)

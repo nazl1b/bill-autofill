@@ -25,7 +25,10 @@ from datetime import date
 GEMINI_SOURCE = "https://ai.google.dev/gemini-api/docs/pricing"
 GEMINI_CHECKED_ON = date(2026, 12, 11)
 CLAUDE_SOURCE = "https://platform.claude.com/docs/en/about-claude/pricing"
-CLAUDE_CHECKED_ON = date(2026, 12, 13)
+CLAUDE_CHECKED_ON = date(2026, 12, 15)
+OPENAI_SOURCE = "https://developers.openai.com/api/docs/pricing"
+OPENAI_CHECKED_ON = date(2026, 12, 16)
+OPENAI_NOTE = "Price for prompts up to 272,000 input tokens (a bill is a few thousand). No prompt caching."
 # OpenRouter's public model list: pricing.prompt / pricing.completion are USD per token.
 OPENROUTER_SOURCE = "https://openrouter.ai/api/v1/models"
 OPENROUTER_CHECKED_ON = date(2026, 12, 13)
@@ -107,6 +110,20 @@ PRICES: dict[str, ModelPricing] = {
         source=CLAUDE_SOURCE,
         checked_on=CLAUDE_CHECKED_ON,
         note="Prompts over 100,000 input tokens pay the higher price for the whole request.",
+    ),
+    "gpt-6.2-sol": ModelPricing(
+        provider="openai",
+        prices=(Price(2.00, 10.00),),
+        source=OPENAI_SOURCE,
+        checked_on=OPENAI_CHECKED_ON,
+        note=OPENAI_NOTE,
+    ),
+    "gpt-6-luna": ModelPricing(
+        provider="openai",
+        prices=(Price(0.10, 0.50),),
+        source=OPENAI_SOURCE,
+        checked_on=OPENAI_CHECKED_ON,
+        note=OPENAI_NOTE,
     ),
     "meta/muse-ember-1.1:free": ModelPricing(
         provider="openrouter",

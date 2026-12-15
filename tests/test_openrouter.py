@@ -218,7 +218,7 @@ def test_fallback_without_its_key_is_skipped_with_a_warning(monkeypatch, caplog)
 
 
 def test_unknown_provider_name_is_an_error(monkeypatch):
-    monkeypatch.setenv("LLM_FALLBACK", "claude")  # not added yet
+    monkeypatch.setenv("LLM_FALLBACK", "mistral")
     with pytest.raises(ValueError, match="Unknown provider"):
         llm.provider_chain()
 
