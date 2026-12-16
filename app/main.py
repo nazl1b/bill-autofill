@@ -33,6 +33,7 @@ SUBMISSIONS_FILE = ROOT / "data" / "submissions.jsonl"
 PROVIDER_FAILED_MESSAGE = (
     "Η ανάγνωση απέτυχε. Δοκιμάστε ξανά ή συμπληρώστε τη φόρμα."
 )
+MISSING_KEY_MESSAGE = "Λείπει το κλειδί API (ANTHROPIC_API_KEY). Δείτε το README."
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("bill_autofill")
@@ -133,6 +134,8 @@ async def extract(files: list[UploadFile] = File(...)) -> ExtractResponse:
     except Exception as error:  # provider error, timeout, connection or unusable answer
         code = getattr(error, "code", None)
         logger.warning("extract failed: %s%s", type(error).__name__, f" {code}" if code else "")
+        if not os.getenv("ANTHROPIC_API_KEY"):  # a setup problem: trying again will not help
+            raise HTTPException(503, MISSING_KEY_MESSAGE) from error
         raise HTTPException(502, PROVIDER_FAILED_MESSAGE) from error
 
     suggestion = validate.build_form(result.fields)

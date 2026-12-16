@@ -187,10 +187,18 @@ def test_model_failure_gives_a_clear_message(client, monkeypatch, error):
     async def failing_call_claude(bill_files, **_):
         raise error
 
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
     monkeypatch.setattr(llm, "call_claude", failing_call_claude)  # the main model and the fallback
     response = client.post("/api/extract", files=upload(("bill.pdf", FAKE_PDF)))
     assert response.status_code == 502
     assert response.json()["detail"] == main.PROVIDER_FAILED_MESSAGE
+
+
+def test_missing_key_is_named_in_the_message(monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)  # the real call_claude stops before any request
+    response = TestClient(main.app).post("/api/extract", files=upload(("bill.pdf", FAKE_PDF)))
+    assert response.status_code == 503
+    assert response.json()["detail"] == main.MISSING_KEY_MESSAGE
 
 
 def test_submit_with_html_characters_is_refused(client):
