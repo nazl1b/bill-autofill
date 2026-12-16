@@ -3,21 +3,17 @@ fastapi==0.167.0
 uvicorn[standard]==0.56.0
 python-multipart==0.0.34
 
-# LLM providers: Claude, OpenAI and Gemini through their SDKs, OpenRouter through plain HTTP (httpx)
+# The model: Anthropic's official SDK
 anthropic==2.21.0
-openai==3.69.1
-google-genai==3.9.0
-httpx==0.29.0
 
-# Image preprocessing (rotation from EXIF, downscaling phone photos)
+# Pictures: upright (EXIF), smaller, no location data
 pillow==13.0.0
 
-# PDFs: page count (at most 5 pages per bill) and pages as pictures for OpenRouter,
-# which takes files only from paid accounts. The evaluation scripts use it too.
+# PDFs: page count (at most 5 per bill); the evaluation scripts draw pages with it
 pypdfium2==5.15.2
 
-# Loads API keys from a local .env file (never from code)
+# Loads the API key from a local .env file (never from code)
 python-dotenv==1.2.4
 
-# Tests (FastAPI's TestClient also uses httpx, pinned above)
+# Tests (FastAPI's test client uses httpx2, which comes with anthropic)
 pytest==9.2.0

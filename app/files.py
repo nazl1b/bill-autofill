@@ -4,26 +4,30 @@
 - Size limits protect the server and stay under the provider's request limit.
 - Photos are rotated upright (EXIF), shrunk, and re-saved as JPEG. Re-saving
   also drops the phone's EXIF metadata, which can include the GPS location.
-- PDFs are sent as they are to Gemini, which reads PDF pages directly
-  (OpenRouter gets pictures of the pages: app/llm.py).
+- PDFs are sent as they are: the model reads PDF pages directly.
 - At most MAX_PAGES pages per bill, PDF pages and photos together: a bill has
-  2-3 pages, and every page is more tokens, time and cost for every provider.
+  2-3 pages, and every page is more tokens, time and cost.
   A PDF that does not open (broken, or locked with a password) is refused here,
   with a clear message, instead of failing at the model.
 """
 
 import io
+import threading
 
 import pypdfium2 as pdfium
 from PIL import Image, ImageOps
 
-from app.llm import PDFIUM_LOCK, BillFile
+from app.llm import BillFile
+
+# PDFium (the PDF library) must not be used by two threads at once, and uploads are
+# prepared in threads (app/main.py).
+PDFIUM_LOCK = threading.Lock()
 
 MAX_FILES = 5
 MAX_PAGES = 5  # a photo is one page
 MAX_FILE_BYTES = 10 * 1024 * 1024
-# Gemini accepts up to 20 MB per request, but files travel base64-encoded,
-# which adds about a third. 14 MB of files stays safely under the limit.
+# Files travel base64-encoded, which adds about a third. 14 MB of files stays
+# well under the API's request limit, and is plenty for 5 pages.
 MAX_TOTAL_BYTES = 14 * 1024 * 1024
 
 IMAGE_MAX_SIDE = 2400  # pixels; about 200 dpi for an A4 page, enough for small print

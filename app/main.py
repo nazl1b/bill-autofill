@@ -38,10 +38,9 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 logger = logging.getLogger("bill_autofill")
 # Logs hold only timings, token counts and error codes, never names or addresses.
 
-if not os.getenv("GEMINI_API_KEY"):
-    logger.warning("GEMINI_API_KEY is not set: extraction will fail. See .env.example.")
-# Fails at start-up on an unknown provider name, instead of at the first upload.
-logger.info("providers: %s", " -> ".join(llm.provider_chain()))
+if not os.getenv("ANTHROPIC_API_KEY"):
+    logger.warning("ANTHROPIC_API_KEY is not set: extraction will fail. See .env.example.")
+logger.info("main model: %s, fallback: %s", *llm.main_and_fallback())
 
 app = FastAPI(
     title="Bill autofill",
@@ -60,15 +59,13 @@ app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 
 
 class Metrics(BaseModel):
-    provider: str
     model: str
     latency_seconds: float
     attempts: int
-    retried_errors: list[int]
     input_tokens: int
     output_tokens: int
     thinking_tokens: int
-    # Set when the main provider failed and the fallback answered (the page does not show it).
+    # Set when the main model failed and the fallback answered (the page does not show it).
     fallback_from: str | None = None
     fallback_reason: str | None = None
 
@@ -131,7 +128,7 @@ async def extract(files: list[UploadFile] = File(...)) -> ExtractResponse:
         raise HTTPException(400, str(error)) from error
 
     try:
-        # The main provider, then the fallback if one is set (llm.extract).
+        # The main model, then the fallback (llm.extract).
         result = await llm.extract(bill_files)
     except Exception as error:  # provider error, timeout, connection or unusable answer
         code = getattr(error, "code", None)
@@ -152,11 +149,9 @@ async def extract(files: list[UploadFile] = File(...)) -> ExtractResponse:
         warnings=suggestion.warnings,
         extraction=result.fields,
         metrics=Metrics(
-            provider=result.provider,
             model=result.model,
             latency_seconds=round(result.latency_seconds, 2),
             attempts=result.attempts,
-            retried_errors=result.retried_errors,
             input_tokens=result.input_tokens,
             output_tokens=result.output_tokens,
             thinking_tokens=result.thinking_tokens,

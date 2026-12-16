@@ -15,81 +15,48 @@ ECB_SAMPLE = """<?xml version="1.0" encoding="UTF-8"?>
 </gesmes:Envelope>"""
 
 FX = pricing.FxRate(1.0820, date(2026, 12, 11), "test", is_fallback=False)
-DEC_2026 = date(2026, 12, 13)
-JAN_2027 = date(2027, 1, 1)
+TODAY = date(2026, 12, 16)
 
 
 # --- Prices ---------------------------------------------------------------------
 
-def test_gemini_flash_price_doubles_on_1_january_2027():
-    assert pricing.price_for("gemini-3.8-flash", date(2026, 12, 31)) == pricing.Price(0.75, 3.75)
-    january = pricing.price_for("gemini-3.8-flash", JAN_2027)
-    assert (january.input_per_mtok, january.output_per_mtok) == (1.50, 7.50)
-
-
-def test_claude_and_openai_list_prices():
-    for model, expected in {
-        "claude-opus-5-5": (4.00, 20.00),
-        "claude-sonnet-5-5": (2.00, 10.00),
-        "claude-haiku-5-5": (0.10, 0.50),
-        "gpt-6.2-sol": (2.00, 10.00),
-        "gpt-6-luna": (0.10, 0.50),
-    }.items():
-        price = pricing.price_for(model, DEC_2026)
-        assert (price.input_per_mtok, price.output_per_mtok) == expected
-
-
-def test_haiku_long_prompt_price_starts_above_100000_tokens():
-    assert pricing.price_for("claude-haiku-5-5", DEC_2026, prompt_tokens=100_000).input_per_mtok == 0.10
-    long = pricing.price_for("claude-haiku-5-5", DEC_2026, prompt_tokens=100_001)
-    assert (long.input_per_mtok, long.output_per_mtok) == (0.50, 2.50)
+def test_list_prices():
+    assert pricing.PRICES == {
+        "claude-sonnet-5-5": pricing.Price(2.00, 10.00),
+        "claude-haiku-5-5": pricing.Price(0.10, 0.50),
+    }
 
 
 def test_unknown_model_is_an_error_not_a_free_call():
     with pytest.raises(pricing.UnknownModelError):
-        pricing.price_for("gemini-9-imaginary", DEC_2026)
-
-
-def test_every_model_has_a_source_and_a_date():
-    for model, entry in pricing.PRICES.items():
-        assert entry.source.startswith("https://"), model
-        assert entry.checked_on.year == 2026, model
-        assert any(p.valid_from is None and p.from_prompt_tokens == 0 for p in entry.prices), model
+        pricing.price_for("claude-imaginary")
 
 
 # --- Cost -----------------------------------------------------------------------
 
 def test_cost_of_a_real_reading_with_the_calculation_shown():
-    # nrg bill, gemini-3.8-flash: 2,021 tokens in, 200 out (thinking included).
-    cost = pricing.cost_of("gemini-3.8-flash", 2021, 200, DEC_2026, FX)
-    assert cost.usd == pytest.approx((2021 * 0.75 + 200 * 3.75) / 1_000_000)  # $0.00226575
+    # The nrg bill read by Sonnet on 16/12: 6,587 tokens in, 322 out (thinking included).
+    cost = pricing.cost_of("claude-sonnet-5-5", 6587, 322, TODAY, FX)
+    assert cost.usd == pytest.approx((6587 * 2 + 322 * 10) / 1_000_000)  # $0.016394
     assert cost.eur == pytest.approx(cost.usd / 1.0820)
     assert cost.formula() == (
-        "(2,021 × $0.75 + 200 × $3.75) / 1,000,000 = $0.002266; "
-        "$0.002266 / 1.0820 USD per EUR = €0.002094"
+        "(6,587 × $2 + 322 × $10) / 1,000,000 = $0.016394; "
+        "$0.016394 / 1.0820 USD per EUR = €0.015152"
     )
 
 
-def test_same_reading_costs_double_in_2027():
-    now = pricing.cost_of("gemini-3.8-flash", 2500, 200, DEC_2026, FX)
-    later = pricing.cost_of("gemini-3.8-flash", 2500, 200, JAN_2027, FX)
-    assert later.usd == pytest.approx(2 * now.usd)
-
-
 def test_cost_record_keeps_prices_rate_and_sources():
-    record = pricing.cost_of("claude-sonnet-5-5", 3000, 250, DEC_2026, FX).to_dict()
-    assert record["usd_per_million_input"] == 2.00
-    assert record["usd_per_million_output"] == 10.00
-    assert record["usd_per_eur"] == 1.0820
-    assert record["fx_is_fallback"] is False
-    assert record["price_source"] == pricing.CLAUDE_SOURCE
+    record = pricing.cost_of("claude-sonnet-5-5", 3000, 250, TODAY, FX).to_dict()
+    assert (record["usd_per_million_input"], record["usd_per_million_output"]) == (2.00, 10.00)
+    assert (record["usd_per_eur"], record["fx_is_fallback"]) == (1.0820, False)
+    assert (record["price_source"], record["price_checked_on"]) == (pricing.PRICE_SOURCE, "2026-12-15")
     assert record["cost_usd"] == pytest.approx(0.0085)
     assert "formula" in record
 
 
 def test_negative_tokens_are_refused():
     with pytest.raises(ValueError):
-        pricing.cost_of("gemini-3.8-flash", -1, 10, DEC_2026, FX)
+        pricing.cost_of("claude-haiku-5-5", -1, 10, TODAY, FX)
 
 
 def test_monthly_estimate_for_1000_bills_a_day():
@@ -124,7 +91,7 @@ def test_ecb_unreachable_uses_the_fixed_rate_and_says_so():
     assert rate.is_fallback is True
     assert rate.usd_per_eur == pricing.FALLBACK_USD_PER_EUR
     assert "ECB not reached" in rate.source
-    cost = pricing.cost_of("gemini-3.8-flash", 1000, 100, DEC_2026, rate)
+    cost = pricing.cost_of("claude-haiku-5-5", 1000, 100, TODAY, rate)
     assert cost.to_dict()["fx_is_fallback"] is True
 
 

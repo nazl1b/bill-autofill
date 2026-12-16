@@ -1,7 +1,7 @@
 """Tests for app/validate.py. No API calls.
 
-The three BillExtraction fixtures are the real answers Gemini gave for the
-three (fictitious) sample bills on 12/12/2026.
+The three BillExtraction fixtures are real model answers for the three
+(fictitious) sample bills, kept from the first trials on 12/12/2026.
 """
 
 import json

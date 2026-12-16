@@ -1,19 +1,16 @@
-"""Tests for app/files.py and app/main.py. No API calls: Gemini is replaced by a fake."""
+"""Tests for app/files.py and app/main.py. No API calls: the model is replaced by a fake."""
 
 import io
 import json
 
-import httpx2  # the HTTP library google-genai uses: its timeouts are what we get
 import pypdfium2 as pdfium
 import pytest
 from fastapi.testclient import TestClient
-from google.genai import errors as genai_errors
 from PIL import Image
 
-from google.genai import types
-
 from app import files, llm, main
-from test_validate import NRG  # the real Gemini answer for the nrg sample bill
+from test_validate import NRG  # a real answer for the nrg sample bill
+
 
 def make_pdf(pages: int = 1) -> bytes:
     """A real (blank, A4) PDF: uploads are opened to count their pages."""
@@ -27,27 +24,23 @@ def make_pdf(pages: int = 1) -> bytes:
 
 
 FAKE_PDF = make_pdf(1)  # blank: the model is a fake in these tests
-REAL_CALL_GEMINI = llm.call_gemini  # kept before the fixture replaces it
 
 
 def fake_result(fields=NRG):
     return llm.ExtractionResult(
-        fields=fields, provider="gemini", model="fake-model", latency_seconds=0.5,
-        input_tokens=2021, output_tokens=200, total_tokens_reported=2221,
+        fields=fields, model="fake-model", latency_seconds=0.5, input_tokens=2021, output_tokens=200,
     )
 
 
 @pytest.fixture
 def client(monkeypatch, tmp_path):
-    """A test client whose Gemini returns the nrg answer and whose submissions go to a temp file."""
+    """A test client whose model returns the nrg answer and whose submissions go to a temp file."""
 
-    async def fake_call_gemini(bill_files, **_):
+    async def fake_call_claude(bill_files, **_):
         return fake_result()
 
-    monkeypatch.setattr(llm, "call_gemini", fake_call_gemini)
+    monkeypatch.setattr(llm, "call_claude", fake_call_claude)
     monkeypatch.setattr(main, "SUBMISSIONS_FILE", tmp_path / "submissions.jsonl")
-    # Gemini only, whatever .env says: a failure test must never reach a real fallback.
-    monkeypatch.delenv("LLM_FALLBACK", raising=False)
     return TestClient(main.app)
 
 
@@ -182,70 +175,22 @@ def test_transparent_png_becomes_white_not_black():
     assert min(corner) > 200  # white-ish (JPEG is lossy)
 
 
-# --- Provider failure -------------------------------------------------------
+# --- Model failure ----------------------------------------------------------
 
 
-def test_provider_failure_gives_a_clear_message(client, monkeypatch):
-    async def failing_call_gemini(bill_files, **_):
-        raise genai_errors.APIError(503, {"error": {"code": 503, "message": "high demand", "status": "UNAVAILABLE"}})
+@pytest.mark.parametrize("error", [
+    llm.ProviderError(529, "overloaded"),
+    TimeoutError("the model did not answer in time"),
+    llm.ExtractionError("The answer was cut at the output limit."),  # never a half-filled form
+])
+def test_model_failure_gives_a_clear_message(client, monkeypatch, error):
+    async def failing_call_claude(bill_files, **_):
+        raise error
 
-    monkeypatch.setattr(llm, "call_gemini", failing_call_gemini)
+    monkeypatch.setattr(llm, "call_claude", failing_call_claude)  # the main model and the fallback
     response = client.post("/api/extract", files=upload(("bill.pdf", FAKE_PDF)))
     assert response.status_code == 502
     assert response.json()["detail"] == main.PROVIDER_FAILED_MESSAGE
-
-
-def test_answer_cut_at_the_token_limit_is_an_error_not_a_half_form(client, monkeypatch, caplog):
-    """The real call_gemini with a fake Gemini that stops at max_output_tokens."""
-    sent_configs = []
-
-    class FakeModels:
-        async def generate_content(self, *, model, contents, config):
-            sent_configs.append(config)
-            return types.GenerateContentResponse(
-                candidates=[types.Candidate(finish_reason=types.FinishReason.MAX_TOKENS)],
-                usage_metadata=types.GenerateContentResponseUsageMetadata(
-                    prompt_token_count=2021, candidates_token_count=llm.MAX_OUTPUT_TOKENS,
-                ),
-            )
-
-    class FakeClient:
-        class aio:
-            models = FakeModels()
-
-    monkeypatch.setattr(llm, "call_gemini", REAL_CALL_GEMINI)
-    monkeypatch.setattr(llm, "_gemini_client", lambda: FakeClient())
-
-    response = client.post("/api/extract", files=upload(("bill.pdf", FAKE_PDF)))
-    assert response.status_code == 502
-    assert sent_configs[0].max_output_tokens == llm.MAX_OUTPUT_TOKENS
-    assert f"max_output_tokens={llm.MAX_OUTPUT_TOKENS}" in caplog.text
-
-
-def test_timeout_gives_a_clear_message_and_is_not_retried(client, monkeypatch):
-    """The real call_gemini with a fake Gemini that times out like the real one.
-
-    A timeout has already cost TIMEOUT_SECONDS, so a second Gemini try would
-    double the wait. Decided on purpose: no retry (Sunday: maybe fall back to Claude).
-    """
-    calls = []
-
-    class FakeModels:
-        async def generate_content(self, **_):
-            calls.append(1)
-            raise httpx2.ReadTimeout("The read operation timed out")
-
-    class FakeClient:
-        class aio:
-            models = FakeModels()
-
-    monkeypatch.setattr(llm, "call_gemini", REAL_CALL_GEMINI)
-    monkeypatch.setattr(llm, "_gemini_client", lambda: FakeClient())
-
-    response = client.post("/api/extract", files=upload(("bill.pdf", FAKE_PDF)))
-    assert response.status_code == 502
-    assert response.json()["detail"] == main.PROVIDER_FAILED_MESSAGE
-    assert len(calls) == 1
 
 
 def test_submit_with_html_characters_is_refused(client):
